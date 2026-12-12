@@ -1,0 +1,44 @@
+name: Security baseline
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  security-unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: ${{ github.workspace }}/runtime
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
+      - name: Check Python syntax
+        run: python -m compileall -q runtime tests
+      - name: Check installer syntax without running it
+        run: bash -n install.sh
+      - name: Verify authorization policy
+        run: python -m unittest discover -s tests -p 'test_work_policy.py' -v
+      - name: Verify bridge evidence handling
+        run: python -m unittest discover -s tests -p 'test_bridge_gate.py' -v
+      - name: Verify session durability
+        run: python -m unittest discover -s tests -p 'test_persistence.py' -v
