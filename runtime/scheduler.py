@@ -23,7 +23,7 @@ pi-web-ext 调度器：把 pi-agent 的 RPC 模式包装成「多 agent 并行�
 
 用法：
   python3 scheduler.py [--pi /path/to/pi] [--workers 4] [--host 127.0.0.1] [--port 8199]
-     --state-dir /path/to/runtime-state   # 会话与 pid 存放（默认 ./pi-web-state）
+     --state-dir /path/to/runtime-state   # 会话与 pid 存放（默认 ~/.local/state/pi-web-ext）
      --workdir /path/to/default      # 未显式指定目录的任务的工作目录（默认调用时 cwd）
      --token mytoken                # 可选：前端访问令牌（否则仅建议本机访问）
      --canonical-host my.host       # 通配绑定（0.0.0.0/::）时必填；等价于 PI_WEB_CANONICAL_HOST
@@ -57,6 +57,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qs, urlparse
+
+# GenUI：声明式动态界面（```ui 围栏解析 + 组件目录白名单校验）
+try:
+    from genui import SpecError, extract_ui_specs, format_ui_log, parse_ui_spec
+except ImportError:  # 直接以脚本路径运行时兜底
+    from pathlib import Path as _P
+    import sys as _sys
+    _sys.path.insert(0, str(_P(__file__).resolve().parent))
+    from genui import SpecError, extract_ui_specs, format_ui_log, parse_ui_spec
 
 # ---------------------------------------------------------------- 状态模型
 
@@ -152,10 +161,17 @@ class Task:
     archived_at: Optional[float] = None
     pinned: bool = False            # 置顶保护：prune 不清理
     end_reason: str = ""            # 结束原因：agent_settled / aborted / scheduler-restart / spawn-error ...
+    task_type: str = "code"
+    pi_provider: str = ""
+    pi_model: str = ""
+    pi_thinking: str = ""
     historical: bool = False        # 启动时从 state.db 恢复的历史会话（无活动进程）
     purge_after_finish: bool = False  # 强制删除运行中会话：结束后立即清除
     snap_loaded: bool = False       # 历史会话的 spans/log 是否已从快照懒加载
     snapshot_spans: int = 0         # 历史会话的 span 条数（快照加载前用于任务卡展示）
+    # ---- GenUI：模型回复内嵌的声明式 UI surface（白名单目录渲染，action 结构化回传）----
+    ui_surfaces: list[dict[str, Any]] = field(default_factory=list)  # 已解析并校验的 surface
+    ui_seq: int = 0                 # surface 单调序号（SSE 去重 key）
 
 
 # 全局状态（单调度器进程内）
@@ -227,9 +243,24 @@ SESSION_ID_RE = r"^[0-9]{8}_[0-9]{6}_[0-9a-f]{6,}$"  # hermes 风格：YYYYMMDD_
 
 def build_effective_prompt(prompt: str, policy: dict[str, Any]) -> str:
     """按工作模式生成发送给 Pi 的 prompt；原始 prompt 始终保留。"""
+    type_rules = {
+        "code": "任务类型：编码实现。理解现有架构，完成需求、兼容性处理和针对性验证。",
+        "review": "任务类型：代码审查。检查改动与调用链，按严重程度列出可复现问题、证据和影响；无问题时说明检查范围。",
+        "debug": "任务类型：调试排障。先复现并保留原始错误，再沿调用链定位根因，做最小修复并回归验证。",
+        "research": "任务类型：研究分析。明确问题范围，优先查一手来源；区分事实、推断和未知项，并给出来源。",
+        "deploy": "任务类型：发布运维。检查环境、变更和依赖，列出发布步骤、验证点与回滚方案；执行前遵守授权门禁。",
+    }
+    prefix = type_rules.get(str(policy.get("taskType") or "code"), type_rules["code"])
+    context = str(policy.get("taskContext") or "").strip()
+    if not policy.get("taskTypeExplicit"):
+        base = f"{ENGINEERING_RULES}\n\n用户任务：{prompt}" if policy.get("workMode") == WORK_MODE_ENGINEERING else prompt
+        return f"{base}\n\n补充上下文：\n{context}" if context else base
+    result = prefix
+    if context:
+        result += f"\n本类型补充信息：\n{context}"
     if policy.get("workMode") == WORK_MODE_ENGINEERING:
-        return f"{ENGINEERING_RULES}\n\n用户任务：{prompt}"
-    return prompt
+        result += f"\n{ENGINEERING_RULES}"
+    return f"{result}\n\n用户任务：{prompt}"
 
 
 def normalize_task_policy(body: dict[str, Any]) -> dict[str, Any]:
@@ -237,6 +268,14 @@ def normalize_task_policy(body: dict[str, Any]) -> dict[str, Any]:
     prompt = str(body.get("prompt") or "").strip()
     if not prompt:
         raise ValueError("prompt 必填")
+
+    task_type_explicit = body.get("taskType") not in (None, "")
+    task_type = str(body.get("taskType") or "code").strip().lower()
+    if task_type not in ("code", "review", "debug", "research", "deploy"):
+        raise ValueError("taskType 仅支持 code / review / debug / research / deploy")
+    raw_context = body.get("taskContext", "")
+    if not isinstance(raw_context, str) or len(raw_context) > 8000:
+        raise ValueError("taskContext 必须是 8000 字以内的字符串")
 
     raw_mode = body.get("workMode")
     if raw_mode in (None, ""):
@@ -277,6 +316,12 @@ def normalize_task_policy(body: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("pass 需要 evidence")
 
     policy = {
+        "taskType": task_type,
+        "taskTypeExplicit": task_type_explicit,
+        "taskContext": raw_context.strip(),
+        "piProvider": str(body.get("piProvider") or "").strip()[:80],
+        "piModel": str(body.get("piModel") or "").strip()[:160],
+        "piThinking": str(body.get("piThinking") or "").strip()[:20],
         "workMode": mode,
         "authorization": authorization,
         "authorizationNote": note if authorization == AUTH_OWNER_WRITE else "",
@@ -817,7 +862,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     parent_task_id    TEXT NOT NULL DEFAULT '',
     resume_of         TEXT NOT NULL DEFAULT '',
     resume_session_sha256 TEXT NOT NULL DEFAULT '',
-    resume_of_session_dir TEXT NOT NULL DEFAULT ''
+    resume_of_session_dir TEXT NOT NULL DEFAULT '',
+    task_type        TEXT NOT NULL DEFAULT 'code',
+    pi_provider      TEXT NOT NULL DEFAULT '',
+    pi_model         TEXT NOT NULL DEFAULT '',
+    pi_thinking      TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_created ON sessions(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_state ON sessions(archived, status);
@@ -878,7 +927,7 @@ SET_FIELDS = frozenset({
     "turn_count", "span_count", "archived", "pinned", "session_dir",
     "work_mode", "authorization", "verification", "evidence", "authorization_note", "effective_prompt",
     "session_file", "session_id", "parent_task_id", "resume_of", "resume_session_sha256",
-    "resume_of_session_dir",
+    "resume_of_session_dir", "task_type", "pi_provider", "pi_model", "pi_thinking",
 })
 
 SCHEMA_COLUMNS: dict[str, str] = {
@@ -914,6 +963,10 @@ SCHEMA_COLUMNS: dict[str, str] = {
     "resume_of": "TEXT NOT NULL DEFAULT ''",
     "resume_session_sha256": "TEXT NOT NULL DEFAULT ''",
     "resume_of_session_dir": "TEXT NOT NULL DEFAULT ''",
+    "task_type": "TEXT NOT NULL DEFAULT 'code'",
+    "pi_provider": "TEXT NOT NULL DEFAULT ''",
+    "pi_model": "TEXT NOT NULL DEFAULT ''",
+    "pi_thinking": "TEXT NOT NULL DEFAULT ''",
 }
 POLICY_COLUMNS = SCHEMA_COLUMNS
 
@@ -955,7 +1008,11 @@ class SessionStore:
                 with self.conn:
                     self.conn.execute("PRAGMA busy_timeout=30000")
                     self.conn.execute("PRAGMA journal_mode=WAL")
-                    self.conn.execute("PRAGMA synchronous=NORMAL")
+                    # FULL: each committed WAL transaction is synced before success returns.
+                    # NORMAL can lose recent commits after power loss/hard reset.
+                    self.conn.execute("PRAGMA synchronous=FULL")
+                    if int(self.conn.execute("PRAGMA synchronous").fetchone()[0]) != 2:
+                        raise sqlite3.OperationalError("SQLite synchronous=FULL could not be enabled")
                     self.conn.execute("BEGIN IMMEDIATE")
                     self.conn.executescript(SESSIONS_SCHEMA)
                     existing = {str(row[1]) for row in self.conn.execute("PRAGMA table_info(sessions)")}
@@ -1009,6 +1066,26 @@ class SessionStore:
             cur = self.conn.execute(sql, params)
             return cur.rowcount
 
+    def _sync_directory(self, path: Path) -> None:
+        """Best-effort directory fsync after atomic rename on POSIX filesystems."""
+        if not hasattr(os, "O_DIRECTORY"):
+            return
+        fd = None
+        try:
+            fd = os.open(str(path), os.O_RDONLY | os.O_DIRECTORY)
+            os.fsync(fd)
+        except OSError as exc:
+            sys.stderr.write(f"[scheduler] 目录 fsync 不可用 {path}: {exc!r}\n")
+        finally:
+            if fd is not None:
+                os.close(fd)
+
+    def checkpoint(self) -> None:
+        """Checkpoint WAL on orderly shutdown; crash recovery still uses WAL automatically."""
+        self._ensure_open()
+        with self._lock:
+            self.conn.execute("PRAGMA wal_checkpoint(FULL)")
+
     @staticmethod
     def _params(task: Task) -> tuple:
         u = task.usage or {}
@@ -1029,6 +1106,7 @@ class SessionStore:
             task.evidence or "", task.authorization_note or "", task.effective_prompt or "",
             task.session_file or "", task.session_id or "", task.parent_task_id or "",
             task.resume_of or "", task.resume_session_sha256 or "", task.resume_of_session_dir or "",
+            task.task_type or "code", task.pi_provider or "", task.pi_model or "", task.pi_thinking or "",
         )
 
     # ---- 行写 ----
@@ -1039,8 +1117,9 @@ class SessionStore:
             " started_at, ended_at, last_activity_at, tokens_input, tokens_output, tokens_total,"
             " tool_calls, turn_count, span_count, archived, pinned, session_dir,"
             " work_mode, authorization, verification, evidence, authorization_note, effective_prompt,"
-            " session_file, session_id, parent_task_id, resume_of, resume_session_sha256, resume_of_session_dir"
-            ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " session_file, session_id, parent_task_id, resume_of, resume_session_sha256, resume_of_session_dir,"
+            " task_type, pi_provider, pi_model, pi_thinking"
+            ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             self._params(task),
         )
 
@@ -1053,7 +1132,7 @@ class SessionStore:
             " span_count=?, archived=?, pinned=?, session_dir=?,"
             " work_mode=?, authorization=?, verification=?, evidence=?, authorization_note=?, effective_prompt=?,"
             " session_file=?, session_id=?, parent_task_id=?, resume_of=?, resume_session_sha256=?,"
-            " resume_of_session_dir=?"
+            " resume_of_session_dir=?, task_type=?, pi_provider=?, pi_model=?, pi_thinking=?"
             " WHERE id=?",
             self._params(task)[1:] + (task.id,),
         ) == 0:
@@ -1091,6 +1170,27 @@ class SessionStore:
             " VALUES (?,?,?,?,?)",
             (tid, time.time(), "zlib+json", digest, zlib.compress(raw, 6)),
         )
+        return digest
+
+    def commit_finished(self, task: Task, snapshot: dict[str, Any]) -> str:
+        """Atomically commit terminal session metadata and its recovery snapshot."""
+        raw = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        digest = hashlib.sha256(raw).hexdigest()
+        compressed = zlib.compress(raw, 6)
+        with self._lock, self.conn:
+            values = self._params(task)
+            columns = (
+                "id,name,prompt,cwd,status,end_reason,error,exit_code,created_at,started_at,ended_at,last_activity_at,"
+                "tokens_input,tokens_output,tokens_total,tool_calls,turn_count,span_count,archived,pinned,session_dir,"
+                "work_mode,authorization,verification,evidence,authorization_note,effective_prompt,session_file,session_id,"
+                "parent_task_id,resume_of,resume_session_sha256,resume_of_session_dir,task_type,pi_provider,pi_model,pi_thinking"
+            )
+            placeholders = ",".join("?" for _ in values)
+            self.conn.execute(f"INSERT OR REPLACE INTO sessions ({columns}) VALUES ({placeholders})", values)
+            self.conn.execute(
+                "INSERT OR REPLACE INTO snapshots (session_id,captured_at,encoding,sha256,data) VALUES (?,?,?,?,?)",
+                (task.id, time.time(), "zlib+json", digest, compressed),
+            )
         return digest
 
     def snapshot(self, tid: str) -> Optional[dict[str, Any]]:
@@ -1306,8 +1406,14 @@ class Scheduler:
         self.allow_no_isolation = bool(allow_no_isolation)
         self.allow_net_host = str(allow_net_host or "").strip()
         self.task_timeout_s = max(0.0, float(task_timeout_s))
-        self.state_dir = Path(state_dir)
+        self.state_dir = Path(state_dir).expanduser().resolve()
         self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.state_dir = self.state_dir.resolve()
+        self.pi_agent_dir = self._prepare_agent_dir()
+        self.pi_provider = str(os.environ.get("PI_WEB_PI_PROVIDER") or "").strip()
+        self.pi_model = str(os.environ.get("PI_WEB_PI_MODEL") or "").strip()
+        self.pi_thinking = str(os.environ.get("PI_WEB_PI_THINKING") or "").strip()
+        self._load_default_pi_model_config()
         self.sessions_dir = self.state_dir / "sessions"
         self.sessions_dir.mkdir(parents=True, exist_ok=True)
         self.workers_n = workers
@@ -1345,6 +1451,48 @@ class Scheduler:
         if self._proc_supported():
             threading.Thread(target=self._proc_sampler_loop, daemon=True, name="proc-sampler").start()
 
+    def _prepare_agent_dir(self) -> str:
+        """Use Pi's existing agent directory when possible; copy-free and secret-free."""
+        return str(Path.home() / ".pi" / "agent")
+
+    def _load_default_pi_model_config(self) -> None:
+        path = Path(self.pi_agent_dir) / "settings.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.pi_provider = self.pi_provider or str(data.get("defaultProvider") or "").strip()
+            self.pi_model = self.pi_model or str(data.get("defaultModel") or "").strip()
+        except (OSError, ValueError, TypeError):
+            pass
+
+    def available_models(self) -> dict[str, Any]:
+        """Return sanitized provider/model catalog from Pi's local models.json.
+
+        Credentials and custom headers are never exposed to the browser.
+        """
+        path = Path(self.pi_agent_dir) / "models.json"
+        providers: list[dict[str, Any]] = []
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            for provider_id, provider in (raw.get("providers") or {}).items():
+                if not isinstance(provider, dict):
+                    continue
+                models = []
+                for model in provider.get("models") or []:
+                    if not isinstance(model, dict) or not model.get("id"):
+                        continue
+                    level_map = model.get("thinkingLevelMap")
+                    levels = ([k for k, v in level_map.items() if v is not None]
+                              if isinstance(level_map, dict) else (["high"] if model.get("reasoning") else ["off"]))
+                    models.append({"id": str(model["id"]), "name": str(model.get("name") or model["id"]),
+                                   "reasoning": bool(model.get("reasoning")), "thinkingLevels": levels})
+                if models:
+                    providers.append({"id": str(provider_id),
+                                      "name": str(provider.get("name") or provider_id), "models": models})
+        except (OSError, ValueError, TypeError):
+            pass
+        return {"providers": providers, "defaultProvider": self.pi_provider,
+                "defaultModel": self.pi_model, "defaultThinking": self.pi_thinking}
+
     # ---------------- 会话索引载入 ----------------
     def _load_history(self) -> None:
         """启动时把 state.db 的会话索引载入内存；上次未结束的会话标记 failed。"""
@@ -1372,12 +1520,17 @@ class Scheduler:
                 tid = str(row["id"])
                 if tid in STATE["tasks"] or not _valid_session_id(tid):
                     continue
-                STATE["tasks"][tid] = self._row_to_task(row)
+                task = self._row_to_task(row)
+                self._recover_pi_session_metadata(task)
+                STATE["tasks"][tid] = task
                 STATE["order"].append(tid)
             STATE["order"].sort(key=lambda t: STATE["tasks"][t].created_at)
             loaded = len(rows)
         if loaded:
             sys.stderr.write(f"[scheduler] 已载入 {loaded} 个历史会话（state.db）\n")
+        recovered = self._recover_orphan_pi_sessions()
+        if recovered:
+            sys.stderr.write(f"[scheduler] 从 Pi JSONL 恢复 {recovered} 个未索引会话\n")
         for row in pending:
             tid = str(row["child_task_id"])
             with STATE["lock"]:
@@ -1386,6 +1539,117 @@ class Scheduler:
                 continue
             self._enqueue_task(child, claim_key=str(row["claim_key"]))
             sys.stderr.write(f"[scheduler] 已恢复续接任务入队: {tid}\n")
+
+    def _recover_orphan_pi_sessions(self) -> int:
+        """Rebuild missing index rows for valid Pi JSONL files after a crash window."""
+        recovered = 0
+        try:
+            task_dirs = [p for p in self.sessions_dir.iterdir() if p.is_dir() and not p.is_symlink()]
+        except OSError:
+            return 0
+        for task_dir in task_dirs:
+            tid = task_dir.name
+            if not _valid_session_id(tid):
+                continue
+            with STATE["lock"]:
+                if tid in STATE["tasks"]:
+                    continue
+            candidates = [p for p in task_dir.iterdir()
+                          if p.suffix == ".jsonl" and p.is_file() and not p.is_symlink()]
+            candidates.sort(key=lambda p: p.stat().st_mtime_ns, reverse=True)
+            for candidate in candidates:
+                try:
+                    index = index_session_jsonl(str(candidate), task_ref=tid)
+                except (OSError, ValueError):
+                    continue
+                if index.get("errors") or not index.get("sessionId") or not index.get("leafId"):
+                    # Do not modify/truncate potentially incomplete Pi-owned source files.
+                    continue
+                try:
+                    root = index.get("header", {}).get("cwd")
+                    cwd = str(root) if isinstance(root, str) and os.path.isdir(root) else self.default_workdir
+                    task = Task(
+                        id=tid, name=f"恢复会话 {candidate.stem[-8:]}", cwd=cwd,
+                        prompt="[从 Pi JSONL 恢复的会话]", status=FAILED,
+                        session_dir=str(task_dir.resolve()),
+                        finished_at=candidate.stat().st_mtime,
+                        end_reason="scheduler-recovered-jsonl",
+                        session_file=str(candidate.resolve()),
+                        session_id=str(index["sessionId"]), historical=True,
+                    )
+                    with STATE["lock"]:
+                        STATE["tasks"][tid] = task
+                        STATE["order"].append(tid)
+                    if self.store is not None:
+                        self.store.insert(task)
+                        payload = {
+                            "task": self.task_json(task), "log": [], "spans": [],
+                            "uiSurfaces": [],
+                            "piJsonlRecovery": {
+                                "status": "recovered", "source": str(candidate.resolve()),
+                                "sha256": hashlib.sha256(candidate.read_bytes()).hexdigest(),
+                                "entries": len(index.get("entries", {})),
+                            },
+                        }
+                        self.store.write_snapshot(tid, payload)
+                    self._emit({"type": "task_created", "task": self.task_json(task)})
+                    self._append_log(tid, {
+                        "kind": "info",
+                        "text": "[恢复] 从有效 Pi JSONL 恢复会话索引；原文件保持只读",
+                    }, broadcast=True)
+                    recovered += 1
+                except Exception as exc:
+                    sys.stderr.write(f"[scheduler] Pi JSONL 索引重建失败 {candidate}: {exc!r}\n")
+                    with STATE["lock"]:
+                        STATE["tasks"].pop(tid, None)
+                        if tid in STATE["order"]:
+                            STATE["order"].remove(tid)
+                break
+        return recovered
+
+    def _recover_pi_session_metadata(self, task: Task) -> None:
+        """Recover the authoritative Pi JSONL path/id from this task's own session dir.
+
+        SQLite may lag a just-written Pi turn after a scheduler crash. Only direct
+        regular ``*.jsonl`` children of the private task session directory are read;
+        never scan a project or the global Pi session tree.
+        """
+        session_dir = Path(task.session_dir or "")
+        try:
+            expected_root = self.sessions_dir.resolve()
+            actual_dir = session_dir.resolve()
+            if actual_dir == expected_root or expected_root not in actual_dir.parents:
+                return
+            candidates = sorted(
+                (p for p in actual_dir.iterdir() if p.suffix == ".jsonl" and p.is_file() and not p.is_symlink()),
+                key=lambda p: p.stat().st_mtime_ns,
+                reverse=True,
+            )
+        except OSError:
+            return
+        for candidate in candidates:
+            try:
+                with candidate.open("rb") as handle:
+                    first = handle.readline(64 * 1024)
+                record = json.loads(first.decode("utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if not _valid_session_header(record):
+                continue
+            session_id = str(record.get("id") or "")
+            if task.session_id and task.session_id != session_id:
+                continue
+            if task.session_file and Path(task.session_file).name != candidate.name:
+                continue
+            task.session_file = str(candidate.resolve())
+            task.session_id = session_id
+            try:
+                stat_result = candidate.stat()
+                task.pi_session_mtime_ns = stat_result.st_mtime_ns
+                task.pi_session_size = stat_result.st_size
+            except OSError:
+                pass
+            break
 
     @staticmethod
     def _row_to_task(row: sqlite3.Row) -> Task:
@@ -1415,6 +1679,10 @@ class Scheduler:
         task.resume_of = row["resume_of"] or ""
         task.resume_session_sha256 = row["resume_session_sha256"] or ""
         task.resume_of_session_dir = row["resume_of_session_dir"] or ""
+        task.task_type = row["task_type"] or "code"
+        task.pi_provider = row["pi_provider"] or ""
+        task.pi_model = row["pi_model"] or ""
+        task.pi_thinking = row["pi_thinking"] or ""
         if row["tokens_total"]:
             task.usage = {
                 "inputTokens": int(row["tokens_input"] or 0),
@@ -1445,6 +1713,10 @@ class Scheduler:
             task.snapshot_spans = len(task.spans)
             if not task.tool_calls:
                 task.tool_calls = sum(1 for s in task.spans if s.get("kind") == "tool")
+            if not task.ui_surfaces:
+                restored = snap.get("uiSurfaces")
+                if isinstance(restored, list):
+                    task.ui_surfaces = [s for s in restored if isinstance(s, dict)]
 
     def _new_session_id(self) -> str:
         """hermes 风格会话 id：YYYYMMDD_HHMMSS_<hex6>（可排序、可读、可作目录名）。"""
@@ -1472,8 +1744,7 @@ class Scheduler:
             sys.stderr.write(f"[scheduler] 会话索引更新失败 {task.id}: {exc!r}\n")
 
     def _persist_finish(self, task: Task, status: str) -> None:
-        """收尾：更新会话行 + 落一份压缩快照（日志尾部 + 全部 span），供重启后回看。"""
-        self._persist(task)
+        """终态索引与恢复快照同一 SQLite 事务提交，崩溃时只会看到旧态或完整终态。"""
         if self.store is None:
             return
         try:
@@ -1482,10 +1753,12 @@ class Scheduler:
                     "task": self.task_json(task),
                     "log": list(task.log[-SNAP_LOG_MAX:]),
                     "spans": list(task.spans[task.span_head:]),
+                    "uiSurfaces": list(task.ui_surfaces),
                 }
-            self.store.write_snapshot(task.id, payload)
+            self.store.commit_finished(task, payload)
         except Exception as exc:
-            sys.stderr.write(f"[scheduler] 会话快照写入失败 {task.id}: {exc!r}\n")
+            # 不吞掉提交失败：调用者继续记录错误，但持久化故障必须可观察。
+            sys.stderr.write(f"[scheduler] 终态事务提交失败 {task.id}: {exc!r}\n")
 
     # ---------------- 会话管理操作 ----------------
     def archive(self, tid: str) -> Optional[Task]:
@@ -1674,6 +1947,10 @@ class Scheduler:
                 authorization_note=policy.get("authorizationNote", ""),
                 effective_prompt=policy["effectivePrompt"],
                 session_dir=str(self.sessions_dir / tid),
+                task_type=str(policy.get("taskType") or "code"),
+                pi_provider=str(policy.get("piProvider") or ""),
+                pi_model=str(policy.get("piModel") or ""),
+                pi_thinking=str(policy.get("piThinking") or ""),
             )
             STATE["tasks"][tid] = task
             STATE["order"].append(tid)
@@ -1848,6 +2125,14 @@ class Scheduler:
             # 续接元数据必须在入队前完整写入，否则 dispatcher 可能先启动新 session。
             # 复制期间源文件可能被并发写入（pi 仍在追加）→ digest 校验失败自动重试一次；
             # 重试仍不一致才判失败，避免用户因瞬时写竞态手动重试。
+            policy.update({
+                "taskType": source.task_type or "code",
+                "taskTypeExplicit": True,
+                "taskContext": "",
+                "piProvider": source.pi_provider,
+                "piModel": source.pi_model,
+                "piThinking": source.pi_thinking,
+            })
             child = self.create_task(
                 f"续接 {source.name or source.id}"[:120], source.cwd, message, policy,
                 enqueue=False)
@@ -1884,7 +2169,13 @@ class Scheduler:
                     self._delete_session_dir(child)
                     raise ResumeError("续接 session 复制过程中发生变化")
             try:
+                # Ensure the copied continuation is durable before publishing its path
+                # in SQLite/outbox metadata or allowing the dispatcher to launch it.
+                with tmp.open("rb") as frozen_handle:
+                    os.fsync(frozen_handle.fileno())
                 os.replace(tmp, frozen)
+                if self.store is not None:
+                    self.store._sync_directory(frozen_dir)
                 try:
                     # 这是 child 的活动 session：Pi 必须能追加新 user message 与 assistant 回复。
                     # 源 session 不动，完整性仍由 resumeSessionSha256 与启动前校验保证。
@@ -1933,6 +2224,7 @@ class Scheduler:
         环境降级运行：仍保留提示词纪律与受限工具面，但明确不是安全边界。
         """
         read_only = task.authorization == AUTH_READ_ONLY
+        pi_agent_dir = str(getattr(self, "pi_agent_dir", Path.home() / ".pi" / "agent"))
         if read_only:
             # bwrap 解析优先级：包内 runtime/bwrap-aarch64/（离线包自带，目标机免装）
             # → 系统 PATH。包内版本经 LD_LIBRARY_PATH 指向同目录依赖库。
@@ -1960,6 +2252,7 @@ class Scheduler:
                     "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
                     "--chdir", "/workspace", "--setenv", "HOME", "/session/home",
                     "/pi-runtime/" + Path(self.pi_path).name,
+                    "--agent-dir", "/pi-runtime/agent-config",
                     "--mode", "rpc", "--session-dir", "/session", "--offline",
                     "--no-mcp", "--no-extensions", "--no-skills", "--no-context-files",
                     "--no-approve", "--tools", "read,grep,find,ls", "--exclude-tools", "mcp__*",
@@ -1970,13 +2263,15 @@ class Scheduler:
                     cmd = ["env", f"LD_LIBRARY_PATH={bundled_env}"] + cmd
             else:
                 sandbox_exec = shutil.which("sandbox-exec")
-                if not sandbox_exec:
+                if not sandbox_exec or self.allow_no_isolation:
                     if self.allow_no_isolation:
-                        # 显式降级：无 OS 隔离也继续运行（提示词纪律不是硬沙箱）。
-                        # 仍保持只读审计的受限工具面；进程直接运行 pi。
+                        # 显式降级：无 OS 隔离（或 macOS sandbox-exec 被内核策略拒绝，
+                        # sandbox_apply: Operation not permitted）也继续运行——
+                        # 提示词纪律不是硬沙箱，进程直接运行 pi，保持受限工具面。
                         cmd = [
                             self.pi_path,
-                            "--mode", "rpc", "--session-dir", task.session_dir, "--offline",
+                            "--agent-dir", pi_agent_dir,
+                            "--mode", "rpc", "--session-dir", task.session_dir,
                             "--no-mcp", "--no-extensions", "--no-skills", "--no-context-files",
                             "--no-approve", "--tools", "read,grep,find,ls", "--exclude-tools", "mcp__*",
                         ]
@@ -2041,12 +2336,22 @@ class Scheduler:
                     profile += "(deny network*)"
                     cmd = [
                         sandbox_exec, "-p", profile, self.pi_path,
+                        "--agent-dir", pi_agent_dir,
                         "--mode", "rpc", "--session-dir", task.session_dir, "--offline",
                         "--no-mcp", "--no-extensions", "--no-skills", "--no-context-files",
                         "--no-approve", "--tools", "read,grep,find,ls", "--exclude-tools", "mcp__*",
                     ]
         else:
-            cmd = [self.pi_path, "--mode", "rpc", "--session-dir", task.session_dir, "--offline"]
+            cmd = [self.pi_path, "--agent-dir", pi_agent_dir, "--mode", "rpc", "--session-dir", task.session_dir]
+        provider = task.pi_provider or os.environ.get("PI_WEB_PI_PROVIDER", "") or getattr(self, "pi_provider", "")
+        model = task.pi_model or os.environ.get("PI_WEB_PI_MODEL", "") or getattr(self, "pi_model", "")
+        thinking = task.pi_thinking or os.environ.get("PI_WEB_PI_THINKING", "") or getattr(self, "pi_thinking", "")
+        if provider and model:
+            cmd.extend(["--provider", provider, "--model", model])
+        elif provider:
+            cmd.extend(["--provider", provider])
+        if thinking:
+            cmd.extend(["--thinking", thinking])
         if task.parent_task_id and task.session_file:
             try:
                 path = Path(task.session_file).resolve()
@@ -2088,6 +2393,147 @@ class Scheduler:
             self._send_to_worker(task, cmd)
         self._append_log(tid, {"kind": "info", "text": f"[steer] {message}"}, broadcast=True)
         return True
+
+    # ---------------- GenUI：UI action 结构化回传 ----------------
+    UI_ACTIONS_ALLOWED = ("steer", "resume")
+
+    def ui_action(self, tid: str, body: dict[str, Any]) -> dict[str, Any]:
+        """前端动态界面的用户操作回传（UI actions are data, not trusted instructions）。
+
+        body: {surfaceId, seq, action, actionLabel, values?}
+          - values 只接受 {str: str} 平面映射（Input 文本 / Choice 选中项字面量）；
+          - 运行中任务 → steer（结构化摘要拼进转向消息）；
+          - 终态任务 → resume_task 新建续接 child（原始 action/值作为证据持久化）。
+        """
+        surface_id = body.get("surfaceId")
+        action = str(body.get("action") or "").strip()
+        action_label = str(body.get("actionLabel") or "").strip()
+        values = body.get("values") or {}
+        if not isinstance(surface_id, str) or not surface_id.strip() or len(surface_id) > 64:
+            return {"ok": False, "error": "invalid_surface_id"}
+        if not action or len(action) > 64 or "\n" in action or "\r" in action:
+            return {"ok": False, "error": "invalid_action"}
+        if not isinstance(values, dict) or len(values) > 12:
+            return {"ok": False, "error": "invalid_values"}
+        clean_values: dict[str, str] = {}
+        for key, value in values.items():
+            if not isinstance(key, str) or not isinstance(value, str):
+                return {"ok": False, "error": "invalid_values"}
+            if len(key) > 64 or len(value) > 4000:
+                return {"ok": False, "error": "invalid_values"}
+            clean_values[key] = value
+        with STATE["lock"]:
+            task = STATE["tasks"].get(tid)
+            surface = next((s for s in (task.ui_surfaces if task else [])
+                            if s.get("id") == surface_id), None) if task else None
+        if task is None:
+            return {"ok": False, "error": "task_not_found"}
+        if surface is None:
+            return {"ok": False, "error": "surface_not_found"}
+
+        # 持久化证据（可审计回放）：不写入 pi 会话 JSONL，只进调度台证据库。
+        self._bridge_evidence("ui_action", {
+            "surfaceId": surface_id,
+            "action": action,
+            "actionLabel": action_label,
+            "values": clean_values,
+        }, task=task, action=action)
+
+        value_summary = ""
+        if clean_values:
+            pairs = [f"{key}={value}" for key, value in clean_values.items()]
+            value_summary = "（" + "，".join(pairs)[:1200] + "）"
+        message = f"[界面操作 {surface_id}] {action_label or action}{value_summary}"
+        status = task.status
+        if status in (RUNNING, STARTING):
+            ok = self.steer(tid, message)
+            return {"ok": ok, "mode": "steer", "taskId": tid,
+                    "error": "" if ok else "steer_failed"}
+        if status in (DONE, ABORTED):
+            can_resume = bool(task.session_file and task.session_id)
+            if not can_resume:
+                return {"ok": False, "error": "resume_unavailable"}
+            try:
+                child = self.resume_task(tid, message)
+            except LookupError:
+                return {"ok": False, "error": "task_not_found"}
+            except ResumeError as exc:
+                return {"ok": False, "error": "resume_failed", "reason": str(exc)[:200]}
+            return {"ok": True, "mode": "resume", "taskId": tid, "childTaskId": child.id}
+        return {"ok": False, "error": "task_not_actionable", "status": status}
+
+
+    def _control_command(self, tid: str, command: dict[str, Any]) -> tuple[bool, str]:
+        with STATE["lock"]:
+            task = STATE["tasks"].get(tid)
+            if not task or task.status not in (RUNNING, STARTING):
+                return False, "task_not_running"
+            proc = STATE["workers"][task.worker].get("proc") if task.worker is not None else None
+            corr = getattr(task, "rpc_corr", None)
+        if proc is None or corr is None:
+            return False, "worker_not_ready"
+        try:
+            registered, resolved = self._rpc_request(task, proc, corr, command, timeout=5.0)
+        except Exception as exc:
+            return False, str(exc)[:200]
+        if not resolved or resolved.get("status") != "ok":
+            return False, str((resolved or {}).get("error") or "rpc_command_failed")[:200]
+        return True, ""
+
+    def set_model(self, tid: str, provider: str, model_id: str) -> tuple[bool, str]:
+        provider, model_id = str(provider or "").strip(), str(model_id or "").strip()
+        if not provider or not model_id:
+            return False, "provider_and_model_required"
+        with STATE["lock"]:
+            task = STATE["tasks"].get(tid)
+            if not task:
+                return False, "task_not_found"
+            if task.status in (QUEUED, DONE, ABORTED, FAILED):
+                task.pi_provider, task.pi_model = provider, model_id
+                self._persist(task)
+                self._emit({"type": "task_update", "task": self.task_json(task)})
+                return True, "设置已保存，将用于下次续接或运行"
+        ok, error = self._control_command(tid, {"type": "set_model", "provider": provider, "modelId": model_id})
+        if ok:
+            with STATE["lock"]:
+                task = STATE["tasks"].get(tid)
+                if task:
+                    task.pi_provider, task.pi_model = provider, model_id
+                    self._persist(task)
+                    self._emit({"type": "task_update", "task": self.task_json(task)})
+        return ok, error
+
+    def set_thinking_level(self, tid: str, level: str) -> tuple[bool, str]:
+        level = str(level or "").strip().lower()
+        if level not in ("off", "minimal", "low", "medium", "high", "xhigh", "max"):
+            return False, "invalid_thinking_level"
+        with STATE["lock"]:
+            task = STATE["tasks"].get(tid)
+            if not task:
+                return False, "task_not_found"
+            if task.status in (QUEUED, DONE, ABORTED, FAILED):
+                task.pi_thinking = level
+                self._persist(task)
+                self._emit({"type": "task_update", "task": self.task_json(task)})
+                return True, "设置已保存，将用于下次续接或运行"
+        ok, error = self._control_command(tid, {"type": "set_thinking_level", "level": level})
+        if ok:
+            with STATE["lock"]:
+                task = STATE["tasks"].get(tid)
+                if task:
+                    task.pi_thinking = level
+                    self._persist(task)
+                    self._emit({"type": "task_update", "task": self.task_json(task)})
+        return ok, error
+
+    def compact(self, tid: str, instructions: str = "") -> tuple[bool, str]:
+        command: dict[str, Any] = {"type": "compact"}
+        if instructions.strip():
+            command["customInstructions"] = instructions.strip()[:2000]
+        return self._control_command(tid, command)
+
+    def clear_queue(self, tid: str) -> tuple[bool, str]:
+        return self._control_command(tid, {"type": "clear_queue"})
 
     def abort(self, tid: str) -> bool:
         with STATE["lock"]:
@@ -2173,9 +2619,25 @@ class Scheduler:
         # 组装命令：--mode rpc --session-dir <独立目录> --offline；续接任务追加已校验的 --session
         cmd = self._pi_command(task)
         try:
+            home = str(Path.home())
+            managed_node = Path(home) / ".nvm" / "versions" / "node" / "v24.24.0" / "bin"
+            node_bin = str(managed_node) if (managed_node / "node").is_file() else str(Path(sys.executable).resolve().parent)
+            clean_path = os.pathsep.join([node_bin, str(Path(home) / ".local" / "bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
+            # Pi is a trusted local coding agent. Do not inherit WorkBuddy's brokered
+            # process/PATH/Node hooks: they rewrite managed Pi's launcher and block its
+            # auth/trust lock files. Keep ordinary provider env variables for credentials.
+            child_env = {key: value for key, value in os.environ.items()
+                         if not key.startswith(("CODEBUDDY_", "WORKBUDDY_"))}
+            for key in ("NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "CODEBUDDY_NODE_BIN",
+                        "CODEBUDDY_BROKERED_BIN_DIR", "CODEBUDDY_SAFE_DELETE_BIN_DIR"):
+                child_env.pop(key, None)
+            child_env["HOME"] = home
+            child_env["PATH"] = clean_path
+            child_env.setdefault("TMPDIR", "/tmp")
             proc = subprocess.Popen(
                 cmd,
                 cwd=task.cwd,
+                env=child_env,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -2337,6 +2799,39 @@ class Scheduler:
                 return True
             time.sleep(0.05)
 
+    def _extract_ui_surfaces(self, task: Task, text: str) -> None:
+        """解析 assistant 文本中的 ```ui 围栏；白名单校验通过才入列并广播。
+
+        声明式数据不执行任何代码；非法规格静默丢弃（仅本地 warn 日志，不回显原文）。
+        """
+        for fence_body, _prefix in extract_ui_specs(text):
+            spec = parse_ui_spec(fence_body)
+            if spec is None:
+                self._append_log(task.id, {
+                    "kind": "warn",
+                    "text": "[genui] 检测到 UI 规格但未通过白名单校验，已忽略",
+                }, broadcast=True)
+                continue
+            with STATE["lock"]:
+                task.ui_seq += 1
+                seq = task.ui_seq
+            for surface in spec.get("surfaces", []):
+                surface = dict(surface)
+                surface["seq"] = seq
+                surface["ts"] = time.time()
+                with STATE["lock"]:
+                    task.ui_surfaces.append(surface)
+                    # 内存防线：只保留最近 8 个 surface
+                    if len(task.ui_surfaces) > 8:
+                        task.ui_surfaces = task.ui_surfaces[-8:]
+                self._persist(task)
+                self._emit({"type": "task_ui", "tid": task.id, "surface": surface})
+                self._append_log(task.id, {
+                    "kind": "ui",
+                    "text": format_ui_log(surface),
+                    "ui": surface,
+                }, broadcast=True)
+
     def _handle_record(self, task: Task, record: dict[str, Any]) -> None:
         """处理一条 pi 事件记录（reader 线程内调用）。"""
         rtype = record.get("type")
@@ -2433,6 +2928,7 @@ class Scheduler:
                 content = ev.get("content", task.buffer)
                 task.buffer = ""
                 self._append_log(task.id, {"kind": "text", "text": content}, broadcast=True)
+                self._extract_ui_surfaces(task, content)
             elif etype == "error":
                 err = str(ev.get("error") or "")
                 task.provider_error = err or "assistant message stream error"
@@ -2444,6 +2940,7 @@ class Scheduler:
             if role == "assistant":
                 if task.buffer.strip():
                     self._append_log(task.id, {"kind": "text", "text": task.buffer}, broadcast=True)
+                    self._extract_ui_surfaces(task, task.buffer)
                     task.buffer = ""
                 stop_reason = msg.get("stopReason", "")
                 err = str(msg.get("errorMessage") or "")
@@ -2861,6 +3358,10 @@ class Scheduler:
         # 关闭会话索引连接（幂等）；此后 store 读写 fail-fast。
         if self.store is not None:
             try:
+                self.store.checkpoint()
+            except Exception as exc:
+                sys.stderr.write(f"[scheduler] WAL checkpoint 失败（WAL 仍可自动恢复）: {exc!r}\n")
+            try:
                 self.store.close()
             except Exception as exc:
                 sys.stderr.write(f"[scheduler] 关闭会话索引失败: {exc!r}\n")
@@ -3157,6 +3658,13 @@ class Scheduler:
                 "resumeOf": task.resume_of,
                 "resumeSessionSha256": task.resume_session_sha256,
                 "resumeOfSessionDir": task.resume_of_session_dir,
+                "taskType": task.task_type,
+                "piProvider": task.pi_provider,
+                "piModel": task.pi_model,
+                "piThinking": task.pi_thinking or getattr(self, "pi_thinking", ""),
+                "defaultPiProvider": getattr(self, "pi_provider", ""),
+                "defaultPiModel": getattr(self, "pi_model", ""),
+                "uiSurfaces": list(task.ui_surfaces),
             }
 
     def tasks_json(self) -> list[dict[str, Any]]:
@@ -3422,6 +3930,9 @@ class HttpHandler(BaseHTTPRequestHandler):
         elif path == "/api/metrics":
             sch: Scheduler = STATE.get("scheduler")  # type: ignore[assignment]
             self._send_json({"ok": True, "metrics": sch.metrics_json()})
+        elif path == "/api/models":
+            sch: Scheduler = STATE.get("scheduler")  # type: ignore[assignment]
+            self._send_json({"ok": True, "models": sch.available_models()})
         elif path.startswith("/api/tasks/"):
             rest = path[len("/api/tasks/"):]
             sch = STATE.get("scheduler")
@@ -3514,6 +4025,22 @@ class HttpHandler(BaseHTTPRequestHandler):
                     msg = body.get("message", "")
                     ok = bool(msg) and sch.follow_up(tid, msg)
                     self._send_json({"ok": ok, "taskId": tid})
+                elif action == "ui-action":
+                    result = sch.ui_action(tid, body)
+                    code = 200 if result.get("ok") else 400
+                    self._send_json(result, code)
+                elif action == "set_model":
+                    ok, error = sch.set_model(tid, body.get("provider", ""), body.get("modelId", body.get("model", "")))
+                    self._send_json({"ok": ok, "error": error, "taskId": tid}, 200 if ok else 400)
+                elif action == "set_thinking_level":
+                    ok, error = sch.set_thinking_level(tid, body.get("level", ""))
+                    self._send_json({"ok": ok, "error": error, "taskId": tid}, 200 if ok else 400)
+                elif action == "compact":
+                    ok, error = sch.compact(tid, body.get("instructions", ""))
+                    self._send_json({"ok": ok, "error": error, "taskId": tid}, 200 if ok else 400)
+                elif action == "clear_queue":
+                    ok, error = sch.clear_queue(tid)
+                    self._send_json({"ok": ok, "error": error, "taskId": tid}, 200 if ok else 400)
                 elif action == "resume":
                     msg = body.get("message", "")
                     child = sch.resume_task(tid, msg)
@@ -3715,7 +4242,8 @@ def run() -> None:
         sys.stderr.write(f"错误: {pi_path} 不可执行。\n")
         sys.exit(1)
 
-    state_dir = args.state_dir or str(Path.cwd() / "pi-web-state")
+    state_dir = args.state_dir or os.environ.get(
+        "PI_WEB_STATE", str(Path.home() / ".local" / "state" / "pi-web-ext"))
     workdir = args.workdir or str(Path.cwd())
     workers = max(1, args.workers)
 

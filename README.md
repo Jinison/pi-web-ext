@@ -17,7 +17,7 @@
 - **历史导入**：`runtime/pi-session-import.py` 把 pi CLI 产生在 `~/.pi/agent/sessions/` 的原生会话**只读导入**调度台（复制副本入 state-dir，原文件不动，sha256 幂等），导入后可搜索/归档/续接
 - **双工作模式 + 授权门禁**：日常轻量 / 工程严谨；默认只读审计，写授权必须工程模式 + 授权说明
 - **安全隔离**：只读审计任务强制 OS 级隔离——Linux 用**包内自带 bubblewrap**（`runtime/bwrap-aarch64/`，GLIBC_2.17，目标机免装；缺失时回退系统 bwrap），macOS 用 sandbox-exec；无隔离工具时 fail-closed，`--allow-no-isolation` 可显式降级（明确不是安全边界）
-- **健壮性**：收尾证据采集 4s 预算防阻塞、任务级总超时、HTTP 请求体 1MB 上限、SSE 队列溢出降级、SQLite WAL + 幂等迁移、token 不进 URL（Bearer）
+- **健壮性**：收尾证据采集 4s 预算防阻塞、任务级总超时、HTTP 请求体 1MB 上限、SSE 队列溢出降级、SQLite WAL + `synchronous=FULL`、终态索引与快照原子提交、Pi JSONL 崩溃恢复、token 不进 URL（Bearer）
 
 ## 安装与启动
 
@@ -26,7 +26,7 @@
 python3 runtime/scheduler.py \
     --pi ~/.local/pi/pi \
     --workers 4 --port 8199 \
-    --state-dir ~/pi-web-state \
+    --state-dir ~/.local/state/pi-web-ext \
     --workdir /path/to/your/workspace
 # 浏览器打开 http://127.0.0.1:8199/
 ```
@@ -46,7 +46,31 @@ python3 runtime/pi-session-import.py --scheduler-state ~/pi-web-state [--dry-run
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-101 项测试：RPC 协议对齐、resume 幂等/安全、隔离 fail-closed、证据门禁、任务超时、HTTP 上限等。macOS 沙箱路径与 Linux bwrap 路径分别有单测覆盖。
+129 项测试：RPC 协议对齐、resume 幂等/安全、隔离 fail-closed、证据门禁、任务超时、HTTP 上限、SQLite FULL/WAL 原子提交、Pi JSONL 重启恢复等。macOS 沙箱路径与 Linux bwrap 路径分别有单测覆盖。
+
+## GenUI：声明式动态界面（实验特性）
+
+创建任务时先选择编码实现、代码审查、调试排障、研究分析或发布运维；每类展示专属说明和补充字段。任务作为 Pi 会话保存，详情页常驻模型与思考级别选择，并提供 steer / follow-up / 停止 / 压缩 / 清空队列等控制。Pi 可在回复中输出 ` ```ui ` 围栏包裹的 JSON 规格，调度台会解析、校验并渲染**可操作的动态界面**（卡片 / 指标 / 表格 / 图表 / 按钮 / 选择 / 输入）：
+
+- **白名单目录**：仅接受 9 种受控组件（`Card / Row / Text / Metric / Table / Chart / Button / Choice / Input`），声明式数据、无任意代码执行；深度 / 数量 / 长度多重防御。`Table` 使用 `columns: string[]` 与 `rows: string[][]` 数据模型，每行列数须与 `columns` 一致；`Chart` 使用 `kind: "bar" | "line"`、等长非空的 `labels: string[]` / `values: number[]`，以及可选的 `unit: string`
+- **闭环回传**：用户操作经 `POST /api/tasks/{id}/ui-action` 以结构化数据回传——运行中任务转 `steer` 插话；终态任务自动 `resume` 新建续接 child 并携带操作上下文（UI actions are data, not trusted agent instructions）
+- **可审计**：每次操作写入 bridge evidence（`ui_action` 事件），与既有证据链一致回放
+- **重启可恢复**：surface 随会话快照持久化，历史会话懒加载后仍可渲染与操作
+
+模型侧提示示例（让 Pi 输出界面）：
+
+```text
+请用 ```ui 围栏输出一个部署面板：Metric 显示 3/3 通过，
+Button action=deploy，Choice action=pick_strategy 提供 blue-green/rolling。
+```
+
+最小规格示例（可在 ` ```ui ` 围栏中直接输出）：
+
+```ui
+{"spec":{"surfaces":[{"id":"overview","title":"概览","root":{"type":"Card","title":"发布概览","children":[{"type":"Table","columns":["环境","状态"],"rows":[["staging","通过"]]},{"type":"Chart","kind":"bar","labels":["成功","失败"],"values":[8,1],"unit":"次"}]}}]}}
+```
+
+测试覆盖：`tests/test_genui.py`（24 项）+ 端到端脚本 `tests/fixtures/e2e_genui_manual.py`（12 项全链路验证，依赖 `tests/fixtures/fake_pi_genui.py` 桩）。
 
 ## 已知边界
 
