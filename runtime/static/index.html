@@ -172,6 +172,71 @@
   .resume-message-label { display: block; margin-bottom: 3px; color: var(--dim); font-size: 10px; }
   .resume-message.assistant { color: var(--txt); }
   .resume-message.pending { color: var(--dim); font-style: italic; }
+  /* ---- GenUI 动态界面 ---- */
+  .task-context-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(220px,1fr)); gap: 8px; margin: 8px 0; }
+  .task-context-field { display: flex; flex-direction: column; gap: 4px; }
+  .task-context-field textarea { min-height: 58px; font-size: 12px; }
+  .model-preset-row { display: grid; grid-template-columns: minmax(140px,1fr) minmax(220px,2fr) minmax(120px,.8fr); gap: 10px; margin: 8px 0; }
+  .model-preset-row > div { display: flex; flex-direction: column; gap: 4px; }
+  .model-preset-row select { width: 100%; }
+  .task-console { border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); margin: 8px 0; padding: 10px 12px; }
+  .task-console-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .task-console-controls { display: flex; align-items: end; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .task-console-controls > div { display: flex; flex-direction: column; gap: 4px; min-width: 150px; }
+  .task-console-controls select { width: 100%; }
+  .task-console-controls input { min-width: 180px; font-size: 12px; padding: 6px 8px; }
+  .task-console-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .task-type-chip { border-radius: 999px; border: 1px solid var(--line); padding: 2px 8px; font-size: 11px; color: var(--accent); }
+  @media (max-width: 700px) { .model-preset-row { grid-template-columns: 1fr; } }
+  .genui-host { padding: 10px 12px; border-top: 1px solid var(--line); background: var(--panel); }
+  .genui-surface { border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); margin: 8px 0; overflow: hidden; }
+  .genui-surface-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .genui-surface-head b { font-size: 13px; }
+  .genui-hint { color: var(--dim); font-size: 11px; margin-left: auto; }
+  .genui-chip-tag { background: rgba(94, 106, 210, .16); color: var(--accent); font-size: 10px; font-weight: 600; border-radius: 3px; padding: 1px 6px; letter-spacing: .3px; }
+  .genui-surface-body { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .genui-card { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: var(--panel3); display: flex; flex-direction: column; gap: 6px; }
+  .genui-card-title { font-weight: 600; font-size: 12px; color: var(--txt); }
+  .genui-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .genui-text { font-size: 13px; color: var(--txt); white-space: pre-wrap; word-break: break-word; }
+  .genui-metric { display: flex; align-items: baseline; gap: 8px; }
+  .genui-metric-label { color: var(--dim); font-size: 12px; }
+  .genui-metric-value { font-size: 16px; color: var(--txt); font-variant-numeric: tabular-nums; }
+  .genui-btn { background: var(--accent); color: var(--on-accent); border: 0; border-radius: 6px; padding: 6px 12px; font-size: 12px; cursor: pointer; }
+  .genui-btn:hover { filter: brightness(1.08); }
+  .genui-btn:disabled { opacity: .55; cursor: default; }
+  .genui-field-label { color: var(--dim); font-size: 12px; display: block; margin-bottom: 4px; }
+  .genui-choice-group { display: flex; gap: 6px; flex-wrap: wrap; }
+  .genui-chip { background: var(--panel3); color: var(--txt); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer; }
+  .genui-chip.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  .genui-input-row { display: flex; gap: 6px; }
+  .genui-input-row input { flex: 1; min-width: 120px; font-size: 12px; padding: 6px 8px; background: var(--panel3); border: 1px solid var(--line); border-radius: 6px; color: var(--txt); }
+  .genui-table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; }
+  .genui-table { width: 100%; min-width: 320px; border-collapse: collapse; color: var(--txt); font-size: 12px; }
+  .genui-table th, .genui-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; white-space: pre-wrap; word-break: break-word; }
+  .genui-table th { background: var(--panel3); color: var(--dim); font-weight: 600; white-space: nowrap; }
+  .genui-table tbody tr:last-child td { border-bottom: 0; }
+  .genui-table tbody tr:nth-child(even) { background: var(--wash-1); }
+  .genui-chart { min-width: 0; width: 100%; overflow-x: auto; }
+  .genui-chart-svg { display: block; width: 100%; min-width: 420px; height: auto; min-height: 220px; overflow: visible; }
+  .genui-chart-grid { stroke: var(--line); stroke-width: 1; opacity: .82; }
+  .genui-chart-axis { stroke: var(--dim); stroke-width: 1; opacity: .9; }
+  .genui-chart-zero { stroke: var(--dim); stroke-width: 1.2; opacity: .9; }
+  .genui-chart-series { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+  .genui-chart-bar { fill: var(--accent); opacity: .82; }
+  .genui-chart-bar:hover { opacity: 1; }
+  .genui-chart-point { fill: var(--panel2); stroke: var(--accent); stroke-width: 2; }
+  .genui-chart-label, .genui-chart-tick, .genui-chart-unit { fill: var(--dim); font-size: 10px; }
+  .genui-chart-value { fill: var(--txt); font-size: 10px; font-variant-numeric: tabular-nums; }
+  .genui-chart-unit { font-size: 11px; }
+  .genui-chart-empty { color: var(--dim); font-size: 12px; padding: 8px 0; }
+  :root[data-theme="dark"] .genui-chart-grid { opacity: .82; }
+  :root[data-theme="light"] .genui-chart-grid { opacity: .62; }
+  :root[data-theme="light"] .genui-chart-bar { opacity: .72; }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) .genui-chart-grid { opacity: .62; }
+    :root:not([data-theme="dark"]) .genui-chart-bar { opacity: .72; }
+  }
   .task-body { display: none; border-top: 1px solid var(--line); }
   .task.expanded .task-body { display: block; }
   .task-prompt { padding: 10px 12px; font-size: 12px; color: var(--dim); background: var(--panel); white-space: pre-wrap; word-break: break-word; max-height: 120px; overflow: auto; }
@@ -486,6 +551,7 @@
   .lg-badge.phase { background: rgba(127, 140, 163, .18); color: var(--k-phase); }
   .lg-badge.tool { background: rgba(52, 211, 153, .15); color: var(--k-tool); }
   .lg-badge.text { background: var(--wash-3); color: var(--dim); }
+  .lg-badge.ui { background: rgba(94, 106, 210, .16); color: var(--accent); }
   .log-line .lg-body { flex: 1; min-width: 0; white-space: pre-wrap; word-break: break-word; }
   .lg-group { margin: 1px 0; }
   .lg-group summary, .tool-d summary { cursor: pointer; color: var(--k-tool); font-size: 11px; user-select: none; }
@@ -567,6 +633,16 @@
       <form id="newTaskForm">
         <label for="fName">任务名（可选）</label>
         <input type="text" id="fName" placeholder="留空则取 prompt 前 24 字">
+        <label for="fTaskType">任务类型</label>
+        <select id="fTaskType" aria-describedby="taskTypeHelp">
+          <option value="code">编码实现 · 修改代码与验证</option>
+          <option value="review">代码审查 · 找问题与风险</option>
+          <option value="debug">调试排障 · 复现与修复</option>
+          <option value="research">研究分析 · 查证与归纳</option>
+          <option value="deploy">发布运维 · 检查、发布与回滚</option>
+        </select>
+        <div class="form-help" id="taskTypeHelp" aria-live="polite">选择任务类型后会显示该类任务要提供的重点信息。</div>
+        <div class="task-context-grid" id="taskContextFields"></div>
         <label for="fCwd">工作目录</label>
         <input type="text" id="fCwd" placeholder="/path/to/repo" autocomplete="off" list="cwdList">
         <datalist id="cwdList"></datalist>
@@ -583,6 +659,11 @@
         <label for="fAuthorizationNote">授权说明（仅写授权时填写）</label>
         <input type="text" id="fAuthorizationNote" aria-describedby="policyHelp" placeholder="例如：owner 已在 issue 中批准写入">
         <div class="form-help" id="policyHelp" aria-live="polite">默认只读审计；提交、推送、外发与持久化变更需 owner 许可。</div>
+        <div class="model-preset-row">
+          <div><label for="fProvider">模型服务商</label><select id="fProvider"></select></div>
+          <div><label for="fModel">模型</label><select id="fModel"></select></div>
+          <div><label for="fThinking">思考级别</label><select id="fThinking"></select></div>
+        </div>
         <label for="fPrompt">任务内容</label>
         <textarea id="fPrompt" placeholder="描述这个 agent 要完成什么…"></textarea>
         <div class="form-actions"><button type="submit" id="btnSubmit">提交任务</button><span class="hint" id="submitHint"></span></div>
@@ -861,6 +942,7 @@ function dispatchSSEFrame(eventName, data) {
   if (eventName === "bridge_evidence") { refreshBridgeEvidence(p.event || p); return; }
   if (eventName === "task_deleted") { forgetTask(p.tid || p.id); return; }
   if (eventName === "metrics") { renderMetrics(p.metrics); return; }
+  if (p.type === "task_ui") { upsertUiSurface(p.tid, p.surface); return; }
   if (p.type === "task_log") appendLog(p);
   else if (p.type === "task_created" || p.type === "task_update" || p.type === "task_finished") { upsertTask(p.task); if (p.type === "task_created" && p.task && p.task.cwd) rememberCwd(p.task.cwd); }
   else if (p.type === "snapshot") mergeSnapshot(p.tasks || []);
@@ -1128,6 +1210,7 @@ function renameRowHTML(id, t, els) {
 function policyChips(t) {
   var chips = [];
   var mode = t.workMode === "engineering" ? "engineering" : "daily";
+  chips.push({ text: ({code:"编码",review:"审查",debug:"调试",research:"研究",deploy:"发布"})[t.taskType] || "编码", cls: "task-type-chip" });
   chips.push({ text: mode === "engineering" ? "工程严谨" : "日常轻量", cls: "policy " + mode });
   var auth = t.authorization === "owner_approved_write" ? "owner 已授权写入" : "默认只读审计";
   chips.push({ text: auth, cls: "policy" });
@@ -1440,8 +1523,8 @@ function ensureHistoryLog(id) {
   }).catch(function () { /* 读取失败：保持已有日志，不阻塞页面 */ });
 }
 
-var KIND_BADGE = { info: "info", warn: "warn", error: "error", phase: "phase", tool: "tool", tool_ok: "tool", text: "text", raw: "text" };
-var KIND_LABEL = { info: "INFO", warn: "WARN", error: "ERR", phase: "PHASE", tool: "TOOL", tool_ok: "OK", text: "TXT", raw: "TXT" };
+var KIND_BADGE = { info: "info", warn: "warn", error: "error", phase: "phase", tool: "tool", tool_ok: "tool", text: "text", raw: "text", ui: "ui" };
+var KIND_LABEL = { info: "INFO", warn: "WARN", error: "ERR", phase: "PHASE", tool: "TOOL", tool_ok: "OK", text: "TXT", raw: "TXT", ui: "UI" };
 function renderLogLine(rec, q) {
   var kind = rec.kind || "raw";
   if (kind === "assistant_open") return null;
@@ -1644,6 +1727,7 @@ function renderDetail(id) {
   ow.appendChild(menu);
   head.appendChild(ow);
   vd.appendChild(head);
+  vd.appendChild(buildTaskConsole(id, t));
   // —— 行内改名（详情头部下方） ——
   if (renamingId === id) vd.appendChild(renameRowHTML(id, t, {}));
   if (t.authorizationNote) vd.appendChild(el("div", "evidence-box", "授权说明：" + t.authorizationNote));
@@ -1675,6 +1759,12 @@ function renderDetail(id) {
   traceBox.id = "trace-" + id;
   traceBox.style.display = traceOpen ? "" : "none";
   vd.appendChild(traceBox);
+  // —— GenUI 动态界面挂载点（首个 surface 到达或快照恢复时渲染） ——
+  var genuiHost = el("div", "genui-host");
+  genuiHost.id = "genui-" + id;
+  genuiHost.style.display = "none";
+  vd.appendChild(genuiHost);
+  ensureUiSurfacesFromTask(id);
   // —— 底部活动条（展示性：非 Tab 焦点、无 role=button；Task 3 接入 Pulse 双槽绘制） ——
   var dp = el("div", "dpulse");
   dp.id = "dpulse-" + id;
@@ -1772,6 +1862,89 @@ function validateResumeResponse(r, sourceId) {
   return terminal;
 }
 /* 详情操作行：插入/追加（基线 fuBox 语义原样迁移；时间线入口改为子标签，不再需要 traceBtn） */
+function typeLabel(type) {
+  return ({code:"编码实现",review:"代码审查",debug:"调试排障",research:"研究分析",deploy:"发布运维"})[type] || "编码实现";
+}
+var webPiModels = { providers: [], defaultProvider: "", defaultModel: "", defaultThinking: "" };
+function loadWebPiModels() {
+  apiFetch("/api/models").then(function (r) { return r.json(); }).then(function (r) {
+    if (r.ok && r.models) { webPiModels = r.models; window.__webPiModels = webPiModels; renderModelPresetForm(); }
+  }).catch(function () {});
+}
+function fillSelect(select, items, value, labelFn) {
+  select.textContent = "";
+  (items || []).forEach(function (item) {
+    var option = document.createElement("option");
+    option.value = typeof item === "string" ? item : item.value;
+    option.textContent = typeof item === "string" ? item : (labelFn ? labelFn(item) : String(item.label || item.value));
+    select.appendChild(option);
+  });
+  if (value && Array.prototype.some.call(select.options, function (o) { return o.value === value; })) select.value = value;
+}
+function renderModelPresetForm() {
+  var providerSelect = $("fProvider"), modelSelect = $("fModel"), thinkingSelect = $("fThinking");
+  if (!providerSelect || !modelSelect || !thinkingSelect) return;
+  fillSelect(providerSelect, webPiModels.providers.map(function (p) { return {value:p.id,label:p.name}; }), webPiModels.defaultProvider);
+  function refreshModels() {
+    var provider = webPiModels.providers.find(function (p) { return p.id === providerSelect.value; });
+    fillSelect(modelSelect, (provider && provider.models || []).map(function (m) { return {value:m.id,label:m.name + " · " + m.id}; }),
+      providerSelect.value === webPiModels.defaultProvider ? webPiModels.defaultModel : "");
+    refreshThinking();
+  }
+  function refreshThinking() {
+    var provider = webPiModels.providers.find(function (p) { return p.id === providerSelect.value; });
+    var model = provider && provider.models.find(function (m) { return m.id === modelSelect.value; });
+    fillSelect(thinkingSelect, (model && model.thinkingLevels && model.thinkingLevels.length ? model.thinkingLevels : ["off"]), webPiModels.defaultThinking || "high");
+  }
+  providerSelect.onchange = refreshModels;
+  modelSelect.onchange = refreshThinking;
+  refreshModels();
+}
+function buildTaskConsole(id, t) {
+  var box = el("section", "task-console");
+  var title = el("div", "task-console-head");
+  title.appendChild(el("span", "task-type-chip", typeLabel(t.taskType)));
+  title.appendChild(el("b", "", "Pi Agent 控制台"));
+  title.appendChild(el("span", "hint", (t.piProvider || t.defaultPiProvider || "provider") + " / " + (t.piModel || t.defaultPiModel || "model") + (t.piThinking ? " · " + t.piThinking : "")));
+  box.appendChild(title);
+  var controls = el("div", "task-console-controls");
+  var models = webPiModels.providers || [];
+  if (models.length) {
+    var pWrap = el("div"); pWrap.appendChild(el("label", "", "服务商"));
+    var pSel = document.createElement("select");
+    fillSelect(pSel, models.map(function(p){return {value:p.id,label:p.name};}), t.piProvider || t.defaultPiProvider || webPiModels.defaultProvider);
+    pWrap.appendChild(pSel); controls.appendChild(pWrap);
+    var mWrap = el("div"); mWrap.appendChild(el("label", "", "模型"));
+    var mSel = document.createElement("select");
+    var thWrap = el("div"); thWrap.appendChild(el("label", "", "思考级别"));
+    var thSel = document.createElement("select");
+    function fillSessionModels() {
+      var provider = models.find(function(p){return p.id===pSel.value;});
+      fillSelect(mSel,(provider&&provider.models||[]).map(function(m){return {value:m.id,label:m.name+" · "+m.id};}),t.piModel||t.defaultPiModel||"");
+      var model = provider && provider.models.find(function(m){return m.id===mSel.value;});
+      fillSelect(thSel,(model&&model.thinkingLevels&&model.thinkingLevels.length?model.thinkingLevels:["off"]),t.piThinking||"high");
+    }
+    pSel.onchange=fillSessionModels; mSel.onchange=fillSessionModels; fillSessionModels();
+    function submitControl(action,payload,successText){
+      postJSON("/api/tasks/"+encodeURIComponent(id)+"/"+action,payload,function(r){
+        if(r.ok){ toast(r.error || successText); apiFetch("/api/tasks/"+encodeURIComponent(id)).then(function(x){return x.json();}).then(function(x){if(x.task)upsertTask(x.task);}); }
+        else toast("Pi 操作失败: "+(r.error||""),true);
+      },function(e){toast("Pi 操作失败: "+(e&&e.message?e.message:e),true);});
+    }
+    var modelBtn=el("button","ghost","应用模型"); modelBtn.type="button"; modelBtn.onclick=function(){submitControl("set_model",{provider:pSel.value,modelId:mSel.value},"模型已切换");};
+    mWrap.appendChild(mSel); mWrap.appendChild(modelBtn); controls.appendChild(mWrap);
+    var thinkingBtn=el("button","ghost","应用思考级别"); thinkingBtn.type="button"; thinkingBtn.onclick=function(){submitControl("set_thinking_level",{level:thSel.value},"思考级别已更新");};
+    thWrap.appendChild(thSel); thWrap.appendChild(thinkingBtn); controls.appendChild(thWrap);
+  } else {
+    box.appendChild(el("div","form-help","未读取到 Pi 本地模型目录；新任务仍会沿用 Pi 默认设置。"));
+  }
+  var actions=el("div","task-console-actions");
+  function actionButton(label,route,body,confirmText){var b=el("button","ghost",label);b.type="button";b.onclick=function(){if(confirmText&&!window.confirm(confirmText))return;postJSON("/api/tasks/"+encodeURIComponent(id)+"/"+route,body||{},function(r){toast(r.ok?label+"已发送":"操作失败: "+(r.error||""),!r.ok);},function(e){toast("操作失败: "+(e&&e.message?e.message:e),true);});};actions.appendChild(b);}
+  actionButton("压缩上下文","compact",{instructions:"保留任务目标、重要决策、当前进度和下一步。"});
+  actionButton("清空排队消息","clear_queue",{});
+  if(t.status==="running"||t.status==="starting") actionButton("停止运行","abort",{},"确认停止当前 Pi 会话吗？");
+  controls.appendChild(actions); box.appendChild(controls); return box;
+}
 function buildFollowUpRow(id, t) {
   var live = t.status === "running" || t.status === "starting";
   var ops = el("div", "task-ops");
@@ -1881,6 +2054,263 @@ function appendLog(p) {
   if (expandedId === tid) renderExpandedLogNow(tid);
 }
 
+/* ---------- GenUI：声明式动态界面（白名单目录渲染 + action 结构化回传） ---------- */
+var uiSurfaces = {};            // id -> [surface,...]
+function upsertUiSurface(tid, surface) {
+  if (!tid || !surface || !surface.id) return;
+  if (!tasks[tid] || tombstone[tid]) return;
+  var list = uiSurfaces[tid] || (uiSurfaces[tid] = []);
+  var key = surface.seq + ":" + surface.id;
+  for (var i = 0; i < list.length; i++) {
+    if ((list[i].seq + ":" + list[i].id) === key) { list[i] = surface; renderUiSurfaces(tid); return; }
+  }
+  list.push(surface);
+  if (list.length > 8) list.splice(0, list.length - 8);
+  renderUiSurfaces(tid);
+}
+function ensureUiSurfacesFromTask(tid) {
+  var t = tasks[tid];
+  if (!t || !t.uiSurfaces || !t.uiSurfaces.length) return;
+  var list = uiSurfaces[tid] || (uiSurfaces[tid] = []);
+  if (list.length >= t.uiSurfaces.length) return;
+  uiSurfaces[tid] = t.uiSurfaces.slice();
+  renderUiSurfaces(tid);
+}
+function uiAction(tid, surfaceId, action, actionLabel, values, btn) {
+  if (btn) { btn.disabled = true; }
+  postJSON("/api/tasks/" + encodeURIComponent(tid) + "/ui-action", {
+    surfaceId: surfaceId, action: action, actionLabel: actionLabel || action, values: values || {}
+  }, function (r) {
+    if (btn) btn.disabled = false;
+    if (r.mode === "resume" && r.childTaskId) {
+      toast("已基于此会话创建续接任务并携带界面操作");
+      location.hash = "#/session/" + encodeURIComponent(r.childTaskId);
+      renderDetail(r.childTaskId);
+    } else if (r.mode === "steer") {
+      toast("界面操作已转达（运行中插话）");
+    } else {
+      toast("界面操作已提交");
+    }
+  }, function (x) {
+    if (btn) btn.disabled = false;
+    toast("界面操作失败: " + (x && x.message ? x.message : x), true);
+  });
+}
+function genuiSvg(tag) {
+  return document.createElementNS("http://www.w3.org/2000/svg", tag);
+}
+function genuiSvgText(svg, cls, x, y, text, anchor) {
+  var node = genuiSvg("text");
+  if (cls) node.setAttribute("class", cls);
+  node.setAttribute("x", String(x));
+  node.setAttribute("y", String(y));
+  if (anchor) node.setAttribute("text-anchor", anchor);
+  node.textContent = String(text == null ? "" : text);
+  svg.appendChild(node);
+  return node;
+}
+function renderUiTable(node) {
+  var wrap = el("div", "genui-table-wrap");
+  var table = document.createElement("table");
+  table.className = "genui-table";
+  var thead = document.createElement("thead");
+  var header = document.createElement("tr");
+  (node.columns || []).forEach(function (column) {
+    var th = document.createElement("th");
+    th.scope = "col";
+    th.textContent = String(column == null ? "" : column);
+    header.appendChild(th);
+  });
+  thead.appendChild(header);
+  table.appendChild(thead);
+  var tbody = document.createElement("tbody");
+  (node.rows || []).forEach(function (row) {
+    var tr = document.createElement("tr");
+    (row || []).forEach(function (cell) {
+      var td = document.createElement("td");
+      td.textContent = String(cell == null ? "" : cell);
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+  wrap.appendChild(table);
+  return wrap;
+}
+function renderUiChart(node) {
+  var values = (node.values || []).map(function (value) { return Number(value); });
+  var labels = node.labels || [];
+  if (!values.length || values.length !== labels.length || values.some(function (v) { return !Number.isFinite(v); })) {
+    return el("div", "genui-chart-empty", "图表数据不可用");
+  }
+  var chart = el("div", "genui-chart");
+  var svg = genuiSvg("svg");
+  svg.setAttribute("class", "genui-chart-svg");
+  svg.setAttribute("viewBox", "0 0 520 240");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "动态生成的" + (node.kind === "line" ? "折线图" : "柱状图"));
+  var left = 52, top = 18, width = 444, height = 174, bottom = top + height;
+  var min = Math.min.apply(Math, values.concat([0]));
+  var max = Math.max.apply(Math, values.concat([0]));
+  if (min === max) { min -= 1; max += 1; }
+  var range = max - min;
+  var yOf = function (value) { return top + (max - value) / range * height; };
+  var zeroY = yOf(0);
+  var gridValues = [max, min + range * 0.75, min + range * 0.5, min + range * 0.25, min];
+  gridValues.forEach(function (value) {
+    var y = yOf(value);
+    var line = genuiSvg("line");
+    line.setAttribute("class", "genui-chart-grid");
+    line.setAttribute("x1", String(left)); line.setAttribute("x2", String(left + width));
+    line.setAttribute("y1", String(y)); line.setAttribute("y2", String(y));
+    svg.appendChild(line);
+    genuiSvgText(svg, "genui-chart-tick", left - 7, y + 3, Number(value.toFixed(2)), "end");
+  });
+  var axis = genuiSvg("line");
+  axis.setAttribute("class", "genui-chart-axis");
+  axis.setAttribute("x1", String(left)); axis.setAttribute("x2", String(left));
+  axis.setAttribute("y1", String(top)); axis.setAttribute("y2", String(bottom));
+  svg.appendChild(axis);
+  if (zeroY >= top && zeroY <= bottom) {
+    var zero = genuiSvg("line");
+    zero.setAttribute("class", "genui-chart-zero");
+    zero.setAttribute("x1", String(left)); zero.setAttribute("x2", String(left + width));
+    zero.setAttribute("y1", String(zeroY)); zero.setAttribute("y2", String(zeroY));
+    svg.appendChild(zero);
+  }
+  var step = values.length === 1 ? width / 2 : width / (values.length - 1);
+  var xOf = function (index) { return values.length === 1 ? left + width / 2 : left + index * step; };
+  if (node.kind === "bar") {
+    var slot = width / values.length;
+    var barWidth = Math.max(5, Math.min(34, slot * 0.68));
+    values.forEach(function (value, index) {
+      var x = left + slot * index + (slot - barWidth) / 2;
+      var y = yOf(Math.max(value, 0));
+      var base = yOf(Math.min(value, 0));
+      var rect = genuiSvg("rect");
+      rect.setAttribute("class", "genui-chart-bar");
+      rect.setAttribute("x", String(x)); rect.setAttribute("y", String(Math.min(y, base)));
+      rect.setAttribute("width", String(barWidth)); rect.setAttribute("height", String(Math.max(1, Math.abs(base - y))));
+      svg.appendChild(rect);
+      genuiSvgText(svg, "genui-chart-value", x + barWidth / 2, Math.min(y, base) - 5, value, "middle");
+      if (values.length <= 10 || index % Math.ceil(values.length / 10) === 0) {
+        genuiSvgText(svg, "genui-chart-label", x + barWidth / 2, bottom + 17, labels[index], "middle");
+      }
+    });
+  } else {
+    var points = values.map(function (value, index) { return xOf(index) + "," + yOf(value); }).join(" ");
+    var polyline = genuiSvg("polyline");
+    polyline.setAttribute("class", "genui-chart-series");
+    polyline.setAttribute("points", points);
+    svg.appendChild(polyline);
+    values.forEach(function (value, index) {
+      var circle = genuiSvg("circle");
+      circle.setAttribute("class", "genui-chart-point");
+      circle.setAttribute("cx", String(xOf(index))); circle.setAttribute("cy", String(yOf(value)));
+      circle.setAttribute("r", "3.5");
+      svg.appendChild(circle);
+      genuiSvgText(svg, "genui-chart-value", xOf(index), yOf(value) - 8, value, "middle");
+      if (values.length <= 10 || index % Math.ceil(values.length / 10) === 0) {
+        genuiSvgText(svg, "genui-chart-label", xOf(index), bottom + 17, labels[index], "middle");
+      }
+    });
+  }
+  if (node.unit) genuiSvgText(svg, "genui-chart-unit", left, 11, node.unit, "start");
+  chart.appendChild(svg);
+  return chart;
+}
+function renderUiNode(tid, surfaceId, node) {
+  if (!node || !node.type) return null;
+  var wrap = null;
+  if (node.type === "Card") {
+    wrap = el("div", "genui-card");
+    if (node.title) wrap.appendChild(el("div", "genui-card-title", node.title));
+  } else if (node.type === "Row") {
+    wrap = el("div", "genui-row");
+  } else if (node.type === "Text") {
+    wrap = el("div", "genui-text");
+    wrap.textContent = String(node.text == null ? "" : node.text);
+  } else if (node.type === "Metric") {
+    wrap = el("div", "genui-metric");
+    wrap.appendChild(el("span", "genui-metric-label", String(node.label || "")));
+    var mv = el("b", "genui-metric-value", String(node.value == null ? "" : node.value));
+    wrap.appendChild(mv);
+  } else if (node.type === "Table") {
+    wrap = renderUiTable(node);
+  } else if (node.type === "Chart") {
+    wrap = renderUiChart(node);
+  } else if (node.type === "Button") {
+    wrap = el("button", "genui-btn", String(node.label || "操作"));
+    wrap.type = "button";
+    var act = String(node.action || "");
+    wrap.onclick = function () { uiAction(tid, surfaceId, act, node.label, {}); };
+  } else if (node.type === "Choice") {
+    wrap = el("div", "genui-choice");
+    if (node.label) wrap.appendChild(el("span", "genui-field-label", String(node.label)));
+    var group = el("div", "genui-choice-group");
+    var chosen = null;
+    var actC = String(node.action || "");
+    (node.options || []).forEach(function (opt) {
+      var chip = el("button", "genui-chip", String(opt.label || opt.value || ""));
+      chip.type = "button";
+      chip.onclick = function () {
+        Array.prototype.forEach.call(group.querySelectorAll(".genui-chip"), function (c) { c.classList.remove("on"); });
+        chip.classList.add("on");
+        uiAction(tid, surfaceId, actC, node.label, { choice: String(opt.value == null ? "" : opt.value) }, chip);
+      };
+      group.appendChild(chip);
+    });
+    wrap.appendChild(group);
+  } else if (node.type === "Input") {
+    wrap = el("div", "genui-input");
+    if (node.label) wrap.appendChild(el("span", "genui-field-label", String(node.label)));
+    var row = el("div", "genui-input-row");
+    var input = document.createElement("input");
+    input.type = "text";
+    input.placeholder = String(node.placeholder || "");
+    input.setAttribute("aria-label", String(node.label || "输入"));
+    var actI = String(node.action || "");
+    var submit = el("button", "genui-btn", "提交");
+    submit.type = "button";
+    submit.onclick = function () {
+      uiAction(tid, surfaceId, actI, node.label, { text: input.value }, submit);
+    };
+    input.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") { ev.preventDefault(); submit.onclick(); }
+    });
+    row.appendChild(input);
+    row.appendChild(submit);
+    wrap.appendChild(row);
+  } else {
+    wrap = el("div", "genui-text");
+  }
+  (node.children || []).forEach(function (child) {
+    var rendered = renderUiNode(tid, surfaceId, child);
+    if (rendered && wrap) wrap.appendChild(rendered);
+  });
+  return wrap;
+}
+function renderUiSurfaces(tid) {
+  var host = $("genui-" + tid);
+  if (!host) return;
+  host.innerHTML = "";
+  var list = uiSurfaces[tid] || [];
+  if (!list.length) { host.style.display = "none"; return; }
+  host.style.display = "";
+  list.forEach(function (surface) {
+    var box = el("div", "genui-surface");
+    var head = el("div", "genui-surface-head");
+    head.appendChild(el("span", "genui-chip-tag", "UI"));
+    head.appendChild(el("b", "", String(surface.title || surface.id || "动态界面")));
+    head.appendChild(el("span", "genui-hint", "操作将以结构化数据回传给 agent"));
+    box.appendChild(head);
+    var body = el("div", "genui-surface-body");
+    var rendered = renderUiNode(tid, String(surface.id), surface.root);
+    if (rendered) body.appendChild(rendered);
+    box.appendChild(body);
+    host.appendChild(box);
+  });
+}
 /* ---------- 链路追踪（span 瀑布） ---------- */
 function upsertSpan(tid, span) {
   if (!span || !span.id) return;
@@ -2459,6 +2889,29 @@ function postJSON(url, data, ok, fail) {
 }
 
 /* ---------- 表单 ---------- */
+var TASK_TYPE_GUIDES = {
+  code: {help:"编码实现：理解现有代码，完成需求并运行相关验证。", fields:[["目标行为","要新增或修改什么？","例如：为登录接口增加限流"],["验收标准","如何判断完成？","例如：覆盖 429、重试头和测试"]]},
+  review: {help:"代码审查：找有证据的问题与影响，优先报告高风险项。", fields:[["审查范围","哪些文件、提交或模块？","例如：当前分支相对 main 的改动"],["关注重点","安全、性能、兼容性或其他？","例如：越权和数据丢失"]]},
+  debug: {help:"调试排障：提供错误与复现步骤，Agent 会先复现再定位根因。", fields:[["观察到的错误","错误信息、日志或异常现象","粘贴关键报错"],["复现步骤","发生条件、预期和实际结果","1. 打开页面 2. 提交表单"]]},
+  research: {help:"研究分析：区分已核实事实与推断，并提供可追溯来源。", fields:[["研究问题","需要回答的核心问题","例如：比较两种架构的延迟与运维成本"],["范围与来源偏好","时间范围、平台、权威来源等","例如：优先一手文档与 GitHub"]]},
+  deploy: {help:"发布运维：先检查目标环境、影响范围、验证点和回滚方案。", fields:[["目标环境","发布到哪里、哪个版本？","例如：staging / v2.4.1"],["风险与回滚","维护窗口、影响范围、回滚步骤","例如：失败时回退镜像 tag"]]}
+};
+function renderTaskContextFields() {
+  var type = $("fTaskType").value || "code", cfg = TASK_TYPE_GUIDES[type] || TASK_TYPE_GUIDES.code;
+  $("taskTypeHelp").textContent = cfg.help;
+  var host = $("taskContextFields"); host.textContent = "";
+  cfg.fields.forEach(function (field, index) {
+    var wrap = el("div", "task-context-field");
+    var label = el("label", "", field[0]);
+    var input = document.createElement("textarea");
+    input.name = "taskContext" + index; input.placeholder = field[2]; input.rows = 2;
+    input.setAttribute("aria-label", field[0]); input.setAttribute("data-context-label", field[0]);
+    wrap.appendChild(label); wrap.appendChild(input); host.appendChild(wrap);
+  });
+}
+$("fTaskType").addEventListener("change", renderTaskContextFields);
+renderTaskContextFields();
+loadWebPiModels();
 function syncPolicyForm() {
   var engineering = $("fWorkMode").value === "engineering";
   var auth = $("fAuthorization");
@@ -2492,6 +2945,13 @@ $("newTaskForm").addEventListener("submit", function (ev) {
     prompt: prompt,
     name: $("fName").value.trim(),
     cwd: cwd,
+    taskType: $("fTaskType").value,
+    taskContext: Array.prototype.map.call($("taskContextFields").querySelectorAll("textarea"), function (input) {
+      var value = input.value.trim(); return value ? input.getAttribute("data-context-label") + "：" + value : "";
+    }).filter(Boolean).join("\n"),
+    piProvider: $("fProvider").value,
+    piModel: $("fModel").value,
+    piThinking: $("fThinking").value,
     workMode: workMode,
     authorization: authorization === "owner_approved_write" ? authorization : "read_only_audit",
     authorizationNote: authorization === "owner_approved_write" ? authorizationNote : ""
@@ -2503,6 +2963,7 @@ $("newTaskForm").addEventListener("submit", function (ev) {
     function (r) {
       toast("任务已创建（" + r.task.id + "）：" + (r.task.status === "running" ? "已开始运行" : "已排队"));
       $("fPrompt").value = ""; $("fName").value = "";
+      Array.prototype.forEach.call($("taskContextFields").querySelectorAll("textarea"), function (input) { input.value = ""; });
       btn.disabled = false;
       $("submitHint").textContent = "";
       if (r.task.cwd) { $("fCwd").value = r.task.cwd; rememberCwd(r.task.cwd); }
