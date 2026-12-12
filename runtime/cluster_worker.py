@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Remote worker protocol client for pi-web-ext.
+
+This module intentionally owns transport and lease mechanics only. Pi execution
+is injected by the caller so a future worker can use a local Pi process, a
+container, or a microVM without changing the control-plane contract.
+"""
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from typing import Any, Callable, Optional
+
+
+@dataclass
+class ClusterWorkerClient:
+    control_url: str
+    worker_id: str
+    token: str = ""
+    capabilities: Optional[dict[str, Any]] = None
+    timeout: float = 30.0
+
+    def _request(self, path: str, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        data = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(self.control_url.rstrip("/") + path, data=data, method="POST")
+        req.add_header("Content-Type", "application/json")
+        if self.token:
+            req.add_header("Authorization", "Bearer " + self.token)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as response:
+                body = json.loads(response.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"cluster control request failed: {exc}") from exc
+        if not isinstance(body, dict):
+            raise RuntimeError("cluster control returned non-object")
+        return body
+
+    def register(self) -> dict[str, Any]:
+        return self._request("/api/cluster/workers/register", {
+            "workerId": self.worker_id,
+            "capabilities": self.capabilities or {},
+        })
+
+    def heartbeat(self) -> dict[str, Any]:
+        return self._request("/api/cluster/workers/heartbeat", {"workerId": self.worker_id})
+
+    def claim(self) -> Optional[dict[str, Any]]:
+        result = self._request("/api/cluster/tasks/claim", {
+            "workerId": self.worker_id,
+            "capabilities": self.capabilities or {},
+        })
+        return result.get("claim")
+
+    def renew(self, claim: dict[str, Any]) -> dict[str, Any]:
+        return self._request("/api/cluster/tasks/renew", {
+            "workerId": self.worker_id,
+            "taskId": claim["taskId"],
+            "attempt": claim["attempt"],
+            "fencingToken": claim["fencingToken"],
+        })
+
+    def complete(self, claim: dict[str, Any], status: str,
+                 payload: Optional[dict[str, Any]] = None, error: str = "") -> dict[str, Any]:
+        return self._request("/api/cluster/tasks/complete", {
+            "workerId": self.worker_id,
+            "taskId": claim["taskId"],
+            "attempt": claim["attempt"],
+            "fencingToken": claim["fencingToken"],
+            "status": status,
+            "payload": payload or {},
+            "error": error,
+        })
+
+    def run_once(self, execute: Callable[[dict[str, Any]], tuple[str, dict[str, Any], str]]) -> bool:
+        """Pull once, execute, and fenced-complete. Returns False when queue is empty."""
+        claim = self.claim()
+        if not claim:
+            return False
+        status, payload, error = execute(claim["task"])
+        result = self.complete(claim, status, payload, error)
+        if not result.get("ok"):
+            raise RuntimeError(result.get("error", "remote completion rejected"))
+        return True
+
+    def serve_forever(self, execute: Callable[[dict[str, Any]], tuple[str, dict[str, Any], str]],
+                      stop: Callable[[], bool], idle_s: float = 1.0) -> None:
+        self.register()
+        last_heartbeat = 0.0
+        while not stop():
+            now = time.time()
+            if now - last_heartbeat >= 10.0:
+                self.heartbeat()
+                last_heartbeat = now
+            if not self.run_once(execute):
+                time.sleep(max(0.05, idle_s))

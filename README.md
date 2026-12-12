@@ -3,8 +3,9 @@
 把 pi coding agent 的 RPC 模式包装成**多 agent 并行任务队列 + 浏览器控制台**。纯 Python 3 标准库实现（零第三方依赖），前端为单文件静态页（无构建、无外链），面向完全离线的内网部署（Linux aarch64 / 银河麒麟 V10 实证，其他 Linux 亦可）。
 
 ```text
-浏览器(单文件 index.html) ──HTTP/SSE──> scheduler.py ──stdin/stdout JSONL──> pi --mode rpc × N
-                                       (纯标准库)                 (每 worker 一个子进程 = 1 个 agent)
+本地模式：浏览器 ──HTTP/SSE──> scheduler.py ──stdin/stdout JSONL──> pi --mode rpc × N
+远程模式：浏览器 ──HTTPS/SSE──> remote control plane ──pull/lease──> worker 节点 ──> Pi RPC
+                                       (纯标准库)                 (worker 可水平扩展)
                                               └─ 每任务独立 --session-dir + 独立 cwd
 ```
 
@@ -18,17 +19,30 @@
 - **双工作模式 + 授权门禁**：日常轻量 / 工程严谨；默认只读审计，写授权必须工程模式 + 授权说明
 - **安全隔离**：只读审计任务强制 OS 级隔离——Linux 用**包内自带 bubblewrap**（`runtime/bwrap-aarch64/`，GLIBC_2.17，目标机免装；缺失时回退系统 bwrap），macOS 用 sandbox-exec；无隔离工具时 fail-closed，`--allow-no-isolation` 可显式降级（明确不是安全边界）
 - **健壮性**：收尾证据采集 4s 预算防阻塞、任务级总超时、HTTP 请求体 1MB 上限、SSE 队列溢出降级、SQLite WAL + `synchronous=FULL`、终态索引与快照原子提交、Pi JSONL 崩溃恢复、token 不进 URL（Bearer）
+- **集群基石**：`local / remote / worker` 启动模式；worker 注册与心跳、持久化 pull claim、lease 过期回队列、attempt + fencing token 防陈旧完成、SQLite 事件序号与 SSE `Last-Event-ID` 重放；未来可把 SessionStore 换成 PostgreSQL，把事件/任务通知接到 NATS JetStream
 
 ## 安装与启动
 
 ```bash
 # 需要本机已有 pi 可执行文件；调度器用任意 Python 3.10+ 运行
 python3 runtime/scheduler.py \
+    --mode local \
     --pi ~/.local/pi/pi \
     --workers 4 --port 8199 \
     --state-dir ~/.local/state/pi-web-ext \
     --workdir /path/to/your/workspace
 # 浏览器打开 http://127.0.0.1:8199/
+
+# 远程控制平面：不在控制节点启动 Pi
+python3 runtime/scheduler.py \
+    --mode remote --host 0.0.0.0 --port 8199 \
+    --token "$PI_WEB_TOKEN" \
+    --state-dir ~/.local/state/pi-web-ext
+
+# worker 节点：通过 HTTP 拉取带租约任务（Pi 执行循环可由 worker 容器接入）
+python3 runtime/scheduler.py \
+    --mode worker --worker-id node-a --control-url https://control.example.com \
+    --pi ~/.local/pi/pi --workers 1 --workdir /workspace
 ```
 
 远程访问需 `--host 0.0.0.0 --token <token> --canonical-host <对外host>`（fail-closed：无 token 非回环监听拒绝启动；带 Origin/Referer 的写请求强制同源校验）。
@@ -46,7 +60,7 @@ python3 runtime/pi-session-import.py --scheduler-state ~/pi-web-state [--dry-run
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-129 项测试：RPC 协议对齐、resume 幂等/安全、隔离 fail-closed、证据门禁、任务超时、HTTP 上限、SQLite FULL/WAL 原子提交、Pi JSONL 重启恢复等。macOS 沙箱路径与 Linux bwrap 路径分别有单测覆盖。
+132 项测试：RPC 协议对齐、resume 幂等/安全、隔离 fail-closed、证据门禁、任务超时、HTTP 上限、SQLite FULL/WAL 原子提交、Pi JSONL 重启恢复、集群租约/fencing/事件重放等。macOS 沙箱路径与 Linux bwrap 路径分别有单测覆盖。
 
 ## GenUI：声明式动态界面（实验特性）
 

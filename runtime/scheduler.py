@@ -77,6 +77,16 @@ DONE = "done"            # agent_settled 到达，正常结束
 ABORTED = "aborted"      # 用户中止
 FAILED = "failed"        # 进程异常退出或协议层失败
 
+# 运行模式：local 由本机调度器直接拉起 Pi；remote 只提供控制平面；worker
+# 通过 HTTP 拉取任务并在远端节点执行，三者共享同一 lease/fencing 协议。
+MODE_LOCAL = "local"
+MODE_REMOTE = "remote"
+MODE_WORKER = "worker"
+CLUSTER_WORKER_ID_RE = r"^[A-Za-z0-9._:-]{1,96}$"
+CLUSTER_DEFAULT_LEASE_S = 45.0
+CLUSTER_HEARTBEAT_S = 10.0
+CLUSTER_EVENT_MAX_BYTES = 256 * 1024
+
 # 工程纪律：日常轻量 / 工程严谨双路径，默认只读审计。
 WORK_MODE_DAILY = "daily"
 WORK_MODE_ENGINEERING = "engineering"
@@ -918,6 +928,37 @@ CREATE TABLE IF NOT EXISTS resume_claims (
     enqueued_at    REAL
 );
 CREATE INDEX IF NOT EXISTS idx_resume_claims_parent ON resume_claims(parent_task_id, created_at);
+-- Cluster control plane: task leases, worker heartbeats and append-only replay events.
+CREATE TABLE IF NOT EXISTS cluster_workers (
+    worker_id       TEXT PRIMARY KEY,
+    mode            TEXT NOT NULL DEFAULT 'worker',
+    capabilities    TEXT NOT NULL DEFAULT '{}',
+    status          TEXT NOT NULL DEFAULT 'online',
+    last_seen_at    REAL NOT NULL,
+    lease_until     REAL,
+    updated_at      REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS task_leases (
+    task_id         TEXT PRIMARY KEY,
+    worker_id       TEXT NOT NULL,
+    attempt         INTEGER NOT NULL DEFAULT 1,
+    fencing_token   TEXT NOT NULL,
+    lease_until     REAL NOT NULL,
+    claimed_at      REAL NOT NULL,
+    updated_at      REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_task_leases_expiry ON task_leases(lease_until);
+CREATE TABLE IF NOT EXISTS cluster_events (
+    seq             INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id         TEXT NOT NULL DEFAULT '',
+    event_type      TEXT NOT NULL,
+    worker_id       TEXT NOT NULL DEFAULT '',
+    attempt         INTEGER NOT NULL DEFAULT 0,
+    fencing_token   TEXT NOT NULL DEFAULT '',
+    payload         TEXT NOT NULL DEFAULT '{}',
+    created_at      REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cluster_events_task ON cluster_events(task_id, seq);
 """
 
 # 允许通过 set() 单独更新的列（其它列只由 insert/update 整行写）
@@ -1147,6 +1188,193 @@ class SessionStore:
 
     def touch_activity(self, tid: str) -> None:
         self._write("UPDATE sessions SET last_activity_at=? WHERE id=?", (time.time(), tid))
+
+    # ---- cluster control-plane primitives ----
+    def register_worker(self, worker_id: str, capabilities: dict[str, Any],
+                        *, lease_s: float = CLUSTER_DEFAULT_LEASE_S) -> dict[str, Any]:
+        now = time.time()
+        until = now + max(5.0, float(lease_s))
+        payload = json.dumps(capabilities or {}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        with self._lock, self.conn:
+            self.conn.execute(
+                "INSERT INTO cluster_workers(worker_id,mode,capabilities,status,last_seen_at,lease_until,updated_at) "
+                "VALUES(?,?,?,?,?,?,?) ON CONFLICT(worker_id) DO UPDATE SET capabilities=excluded.capabilities,"
+                "status='online',last_seen_at=excluded.last_seen_at,lease_until=excluded.lease_until,updated_at=excluded.updated_at",
+                (worker_id, MODE_WORKER, payload, "online", now, until, now),
+            )
+        return {"workerId": worker_id, "status": "online", "leaseUntil": until,
+                "heartbeatInterval": CLUSTER_HEARTBEAT_S}
+
+    def heartbeat_worker(self, worker_id: str, *, lease_s: float = CLUSTER_DEFAULT_LEASE_S) -> dict[str, Any]:
+        now = time.time()
+        until = now + max(5.0, float(lease_s))
+        changed = self._write(
+            "UPDATE cluster_workers SET status='online',last_seen_at=?,lease_until=?,updated_at=? WHERE worker_id=?",
+            (now, until, now, worker_id),
+        )
+        if changed != 1:
+            return {"ok": False, "error": "worker_not_registered", "workerId": worker_id}
+        return {"ok": True, "workerId": worker_id, "leaseUntil": until}
+
+    def reap_cluster_workers(self, now: Optional[float] = None) -> int:
+        now = float(now or time.time())
+        changed = self._write(
+            "UPDATE cluster_workers SET status='offline',updated_at=? WHERE status='online' AND lease_until<?",
+            (now, now),
+        )
+        return int(changed)
+
+    def append_cluster_event(self, event_type: str, *, task_id: str = "", worker_id: str = "",
+                             attempt: int = 0, fencing_token: str = "",
+                             payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        data = json.dumps(payload or {}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        if len(data.encode("utf-8")) > CLUSTER_EVENT_MAX_BYTES:
+            raise ValueError("cluster event payload too large")
+        now = time.time()
+        with self._lock, self.conn:
+            cur = self.conn.execute(
+                "INSERT INTO cluster_events(task_id,event_type,worker_id,attempt,fencing_token,payload,created_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (task_id, event_type, worker_id, int(attempt), fencing_token, data, now),
+            )
+            seq = int(cur.lastrowid)
+        return {"seq": seq, "taskId": task_id, "eventType": event_type,
+                "workerId": worker_id, "attempt": int(attempt),
+                "fencingToken": fencing_token, "payload": payload or {}, "createdAt": now}
+
+    def cluster_events(self, *, after: int = 0, task_id: str = "", limit: int = 500) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit), 2000))
+        sql = "SELECT * FROM cluster_events WHERE seq>?"
+        params: list[Any] = [int(after)]
+        if task_id:
+            sql += " AND task_id=?"
+            params.append(task_id)
+        sql += " ORDER BY seq ASC LIMIT ?"
+        params.append(limit)
+        out: list[dict[str, Any]] = []
+        for row in self._all(sql, tuple(params)):
+            try:
+                payload = json.loads(row["payload"])
+            except (TypeError, json.JSONDecodeError):
+                payload = {"decodeError": True}
+            out.append({"seq": row["seq"], "taskId": row["task_id"],
+                        "eventType": row["event_type"], "workerId": row["worker_id"],
+                        "attempt": row["attempt"], "fencingToken": row["fencing_token"],
+                        "payload": payload, "createdAt": row["created_at"]})
+        return out
+
+    def reap_expired_task_leases(self, now: Optional[float] = None) -> int:
+        """Return expired attempts to queued; stale workers cannot keep a task invisible."""
+        now = float(now or time.time())
+        with self._lock, self.conn:
+            rows = self.conn.execute(
+                "SELECT task_id,worker_id,attempt,fencing_token FROM task_leases WHERE lease_until<?", (now,)
+            ).fetchall()
+            for row in rows:
+                self.conn.execute(
+                    "UPDATE sessions SET status='queued',last_activity_at=? WHERE id=? AND status IN ('starting','running')",
+                    (now, row["task_id"]),
+                )
+                self.conn.execute(
+                    "INSERT INTO cluster_events(task_id,event_type,worker_id,attempt,fencing_token,payload,created_at) VALUES(?,?,?,?,?,?,?)",
+                    (row["task_id"], "task.lease_expired", row["worker_id"], row["attempt"],
+                     row["fencing_token"], "{}", now),
+                )
+                self.conn.execute("DELETE FROM task_leases WHERE task_id=? AND fencing_token=?",
+                                  (row["task_id"], row["fencing_token"]))
+        return len(rows)
+
+    def claim_remote_task(self, worker_id: str, *, lease_s: float = CLUSTER_DEFAULT_LEASE_S,
+                          capabilities: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
+        now = time.time()
+        until = now + max(5.0, float(lease_s))
+        caps = capabilities or {}
+        cap_json = json.dumps(caps, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        self.reap_expired_task_leases(now)
+        with self._lock, self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            worker = self.conn.execute("SELECT worker_id,status FROM cluster_workers WHERE worker_id=?", (worker_id,)).fetchone()
+            if worker is None:
+                return None
+            self.conn.execute(
+                "UPDATE cluster_workers SET status='online',last_seen_at=?,lease_until=?,updated_at=? WHERE worker_id=?",
+                (now, until, now, worker_id),
+            )
+            row = self.conn.execute(
+                "SELECT s.* FROM sessions s LEFT JOIN task_leases l ON l.task_id=s.id "
+                "WHERE s.status='queued' AND (l.task_id IS NULL OR l.lease_until<?) "
+                "ORDER BY s.created_at ASC LIMIT 1", (now,)
+            ).fetchone()
+            if row is None:
+                return None
+            task_id = str(row["id"])
+            old = self.conn.execute("SELECT attempt FROM task_leases WHERE task_id=?", (task_id,)).fetchone()
+            attempt = int(old[0]) + 1 if old else 1
+            token = uuid.uuid4().hex
+            self.conn.execute(
+                "INSERT INTO task_leases(task_id,worker_id,attempt,fencing_token,lease_until,claimed_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET worker_id=excluded.worker_id,"
+                "attempt=excluded.attempt,fencing_token=excluded.fencing_token,lease_until=excluded.lease_until,"
+                "claimed_at=excluded.claimed_at,updated_at=excluded.updated_at",
+                (task_id, worker_id, attempt, token, until, now, now),
+            )
+            self.conn.execute("UPDATE sessions SET status='starting',started_at=COALESCE(started_at,?),last_activity_at=? WHERE id=?",
+                              (now, now, task_id))
+            payload = {"task": {key: row[key] for key in row.keys()}, "capabilities": caps,
+                       "leaseUntil": until}
+            data = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            self.conn.execute(
+                "INSERT INTO cluster_events(task_id,event_type,worker_id,attempt,fencing_token,payload,created_at) VALUES(?,?,?,?,?,?,?)",
+                (task_id, "task.claimed", worker_id, attempt, token, data, now),
+            )
+        return {"taskId": task_id, "attempt": attempt, "fencingToken": token,
+                "leaseUntil": until, "task": dict(row)}
+
+    def renew_task_lease(self, worker_id: str, task_id: str, attempt: int, fencing_token: str,
+                         *, lease_s: float = CLUSTER_DEFAULT_LEASE_S) -> dict[str, Any]:
+        now = time.time()
+        until = now + max(5.0, float(lease_s))
+        changed = self._write(
+            "UPDATE task_leases SET lease_until=?,updated_at=? WHERE task_id=? AND worker_id=? AND attempt=? "
+            "AND fencing_token=? AND lease_until>=?",
+            (until, now, task_id, worker_id, int(attempt), fencing_token, now),
+        )
+        if changed != 1:
+            return {"ok": False, "error": "stale_lease", "taskId": task_id}
+        self.append_cluster_event("task.heartbeat", task_id=task_id, worker_id=worker_id,
+                                  attempt=attempt, fencing_token=fencing_token,
+                                  payload={"leaseUntil": until})
+        return {"ok": True, "taskId": task_id, "leaseUntil": until}
+
+    def complete_remote_task(self, worker_id: str, task_id: str, attempt: int, fencing_token: str,
+                             status: str, payload: Optional[dict[str, Any]] = None,
+                             error: str = "") -> dict[str, Any]:
+        if status not in (DONE, FAILED, ABORTED):
+            return {"ok": False, "error": "invalid_terminal_status"}
+        now = time.time()
+        with self._lock, self.conn:
+            lease = self.conn.execute(
+                "SELECT * FROM task_leases WHERE task_id=? AND worker_id=? AND attempt=? AND fencing_token=? "
+                "AND lease_until>=?", (task_id, worker_id, int(attempt), fencing_token, now),
+            ).fetchone()
+            if lease is None:
+                return {"ok": False, "error": "stale_lease", "taskId": task_id}
+            changed = self.conn.execute(
+                "UPDATE sessions SET status=?,end_reason=?,error=?,ended_at=?,last_activity_at=? WHERE id=? AND status IN ('queued','starting','running')",
+                (status, "remote_worker", error[:2000], now, now, task_id),
+            ).rowcount
+            if changed != 1:
+                return {"ok": False, "error": "task_not_active", "taskId": task_id}
+            event_payload = payload or {}
+            if error:
+                event_payload = dict(event_payload, error=error[:2000])
+            data = json.dumps(event_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            self.conn.execute(
+                "INSERT INTO cluster_events(task_id,event_type,worker_id,attempt,fencing_token,payload,created_at) VALUES(?,?,?,?,?,?,?)",
+                (task_id, "task.completed", worker_id, int(attempt), fencing_token, data, now),
+            )
+            self.conn.execute("DELETE FROM task_leases WHERE task_id=? AND fencing_token=?", (task_id, fencing_token))
+        return {"ok": True, "taskId": task_id, "status": status}
 
     # ---- 行读 ----
     def rows(self, limit: int = HISTORY_MAX) -> list[sqlite3.Row]:
@@ -1463,6 +1691,46 @@ class Scheduler:
             self.pi_model = self.pi_model or str(data.get("defaultModel") or "").strip()
         except (OSError, ValueError, TypeError):
             pass
+
+    def register_worker(self, worker_id: str, capabilities: dict[str, Any]) -> dict[str, Any]:
+        if not re.match(CLUSTER_WORKER_ID_RE, worker_id):
+            raise ValueError("invalid_worker_id")
+        if self.store is None:
+            raise RuntimeError("cluster_store_unavailable")
+        return self.store.register_worker(worker_id, capabilities)
+
+    def heartbeat_worker(self, worker_id: str) -> dict[str, Any]:
+        if not re.match(CLUSTER_WORKER_ID_RE, worker_id):
+            return {"ok": False, "error": "invalid_worker_id"}
+        if self.store is None:
+            return {"ok": False, "error": "cluster_store_unavailable"}
+        return self.store.heartbeat_worker(worker_id)
+
+    def claim_remote_task(self, worker_id: str, capabilities: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
+        if not re.match(CLUSTER_WORKER_ID_RE, worker_id) or self.store is None:
+            return None
+        return self.store.claim_remote_task(worker_id, capabilities=capabilities)
+
+    def renew_remote_task(self, worker_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        if self.store is None:
+            return {"ok": False, "error": "cluster_store_unavailable"}
+        return self.store.renew_task_lease(
+            worker_id, str(body.get("taskId") or ""), int(body.get("attempt") or 0),
+            str(body.get("fencingToken") or ""))
+
+    def complete_remote_task(self, worker_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        if self.store is None:
+            return {"ok": False, "error": "cluster_store_unavailable"}
+        return self.store.complete_remote_task(
+            worker_id, str(body.get("taskId") or ""), int(body.get("attempt") or 0),
+            str(body.get("fencingToken") or ""), str(body.get("status") or ""),
+            body.get("payload") if isinstance(body.get("payload"), dict) else {},
+            str(body.get("error") or ""))
+
+    def cluster_events_json(self, after: int = 0, task_id: str = "") -> list[dict[str, Any]]:
+        if self.store is None:
+            return []
+        return self.store.cluster_events(after=after, task_id=task_id)
 
     def available_models(self) -> dict[str, Any]:
         """Return sanitized provider/model catalog from Pi's local models.json.
@@ -3933,6 +4201,20 @@ class HttpHandler(BaseHTTPRequestHandler):
         elif path == "/api/models":
             sch: Scheduler = STATE.get("scheduler")  # type: ignore[assignment]
             self._send_json({"ok": True, "models": sch.available_models()})
+        elif path == "/api/healthz":
+            self._send_json({"ok": True, "mode": STATE.get("mode", MODE_LOCAL),
+                             "role": STATE.get("role", "control"),
+                             "workers": self.scheduler_stats().get("workers", 0)})
+        elif path == "/api/readyz":
+            sch: Scheduler = STATE.get("scheduler")  # type: ignore[assignment]
+            ready = bool(sch and sch.store and not getattr(sch.store, "_closed", False))
+            self._send_json({"ok": ready, "mode": STATE.get("mode", MODE_LOCAL)}, 200 if ready else 503)
+        elif path == "/api/cluster/events":
+            sch: Scheduler = STATE.get("scheduler")  # type: ignore[assignment]
+            q = parse_qs(parsed.query)
+            try: after = int(q.get("after", ["0"])[0])
+            except ValueError: after = 0
+            self._send_json({"ok": True, "events": sch.cluster_events_json(after=after, task_id=q.get("taskId", [""])[0])})
         elif path.startswith("/api/tasks/"):
             rest = path[len("/api/tasks/"):]
             sch = STATE.get("scheduler")
@@ -3994,6 +4276,30 @@ class HttpHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/tasks":
                 self._post_task(sch)
+            elif path == "/api/cluster/workers/register":
+                body = self._read_json()
+                worker_id = str(body.get("workerId") or "")
+                caps = body.get("capabilities") if isinstance(body.get("capabilities"), dict) else {}
+                result = sch.register_worker(worker_id, caps)
+                self._send_json({"ok": True, **result}, 200)
+            elif path == "/api/cluster/workers/heartbeat":
+                body = self._read_json()
+                result = sch.heartbeat_worker(str(body.get("workerId") or ""))
+                self._send_json(result, 200 if result.get("ok") else 409)
+            elif path == "/api/cluster/tasks/claim":
+                body = self._read_json()
+                worker_id = str(body.get("workerId") or "")
+                caps = body.get("capabilities") if isinstance(body.get("capabilities"), dict) else {}
+                claim = sch.claim_remote_task(worker_id, caps)
+                self._send_json({"ok": True, "claim": claim}, 200)
+            elif path == "/api/cluster/tasks/renew":
+                body = self._read_json()
+                result = sch.renew_remote_task(str(body.get("workerId") or ""), body)
+                self._send_json(result, 200 if result.get("ok") else 409)
+            elif path == "/api/cluster/tasks/complete":
+                body = self._read_json()
+                result = sch.complete_remote_task(str(body.get("workerId") or ""), body)
+                self._send_json(result, 200 if result.get("ok") else 409)
             elif path == "/api/sessions/prune":
                 body = self._read_json()
                 if body is None:  # 413 已在 _read_json 内发送
@@ -4152,7 +4458,12 @@ class HttpHandler(BaseHTTPRequestHandler):
         return obj if isinstance(obj, dict) else {}
 
     def _serve_sse(self) -> None:
-        # 长连接 SSE
+        # 长连接 SSE；集群/远程客户端可用 Last-Event-ID 从 SQLite 事件序号补拉。
+        last_event = self.headers.get("Last-Event-ID", "0")
+        try:
+            after = max(0, int(last_event or 0))
+        except ValueError:
+            after = 0
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
@@ -4162,9 +4473,15 @@ class HttpHandler(BaseHTTPRequestHandler):
         with STATE["lock"]:
             STATE["clients"].add(q)
         try:
-            # 握手数据：快照
+            # 握手数据：任务快照 + durable cluster events after Last-Event-ID。
             sch = STATE.get("scheduler")
-            self.wfile.write(("event: snapshot\ndata: %s\n\n" % json.dumps(sch.tasks_json(), ensure_ascii=False)).encode("utf-8"))
+            snapshot = {"type": "snapshot", "tasks": sch.tasks_json(), "mode": STATE.get("mode", MODE_LOCAL)}
+            self.wfile.write(("id: %d\nevent: snapshot\ndata: %s\n\n" % (after, json.dumps(snapshot, ensure_ascii=False))).encode("utf-8"))
+            self.wfile.flush()
+            for event in sch.cluster_events_json(after=after):
+                after = int(event["seq"])
+                self.wfile.write(("id: %d\nevent: cluster_event\ndata: %s\n\n" %
+                                  (after, json.dumps(event, ensure_ascii=False))).encode("utf-8"))
             self.wfile.flush()
             keepalive = 0
             while True:
@@ -4208,7 +4525,12 @@ class HttpHandler(BaseHTTPRequestHandler):
 
 
 def run() -> None:
-    ap = argparse.ArgumentParser(description="pi-web-ext 调度器（多 agent 并行）")
+    ap = argparse.ArgumentParser(description="pi-web-ext 本地/远程控制平面与 worker")
+    ap.add_argument("--mode", choices=(MODE_LOCAL, MODE_REMOTE, MODE_WORKER),
+                    default=os.environ.get("PI_WEB_MODE", MODE_LOCAL),
+                    help="local=本地 Pi；remote=HTTP 控制平面；worker=远程拉取任务")
+    ap.add_argument("--worker-id", default=os.environ.get("PI_WEB_WORKER_ID", ""), help="worker 模式节点 ID")
+    ap.add_argument("--control-url", default=os.environ.get("PI_WEB_CONTROL_URL", ""), help="worker 模式控制平面 URL")
     ap.add_argument("--pi", default=os.environ.get("PI_WEB_PI_PATH", ""), help="pi 可执行文件路径")
     ap.add_argument("--workers", type=int, default=int(os.environ.get("PI_WEB_WORKERS", "4")), help="并行 agent 数")
     ap.add_argument("--host", default=os.environ.get("PI_WEB_HOST", "127.0.0.1"), help="监听地址")
@@ -4228,19 +4550,29 @@ def run() -> None:
                     help="任务总超时（秒）；0=不限。超时按 failed 收尾并释放 worker")
     args = ap.parse_args()
 
-    # pi 路径：显式 > 环境 PI_WEB_PI_PATH > 默认前缀
+    if args.mode == MODE_WORKER:
+        if not args.worker_id or not re.match(CLUSTER_WORKER_ID_RE, args.worker_id):
+            sys.stderr.write("错误: worker 模式必须提供合法 --worker-id。\n")
+            sys.exit(1)
+        if not args.control_url.startswith(("http://", "https://")):
+            sys.stderr.write("错误: worker 模式必须提供 --control-url http(s) 地址。\n")
+            sys.exit(1)
+    # Pi 路径：remote 控制平面不需要本机 Pi；local/worker 才需要。
     pi_path = args.pi
-    if not pi_path:
-        for cand in (Path.home() / ".local/pi/pi", Path("/opt/pi/pi")):
-            if cand.is_file():
-                pi_path = str(cand)
-                break
-    if not pi_path or not os.path.isfile(pi_path):
-        sys.stderr.write("错误: 找不到 pi 可执行文件。请用 --pi 指定，或确认基础包已安装到 ~/.local/pi（或 /opt/pi）。\n")
-        sys.exit(1)
-    if not os.access(pi_path, os.X_OK):
-        sys.stderr.write(f"错误: {pi_path} 不可执行。\n")
-        sys.exit(1)
+    if args.mode in (MODE_LOCAL, MODE_WORKER):
+        if not pi_path:
+            for cand in (Path.home() / ".local/pi/pi", Path("/opt/pi/pi")):
+                if cand.is_file():
+                    pi_path = str(cand)
+                    break
+        if not pi_path or not os.path.isfile(pi_path):
+            sys.stderr.write("错误: local/worker 模式找不到 pi 可执行文件。请用 --pi 指定。\n")
+            sys.exit(1)
+        if not os.access(pi_path, os.X_OK):
+            sys.stderr.write(f"错误: {pi_path} 不可执行。\n")
+            sys.exit(1)
+    else:
+        pi_path = pi_path or "remote-control-plane"
 
     state_dir = args.state_dir or os.environ.get(
         "PI_WEB_STATE", str(Path.home() / ".local" / "state" / "pi-web-ext"))
@@ -4257,11 +4589,21 @@ def run() -> None:
                     allow_no_isolation=args.allow_no_isolation,
                     allow_net_host=args.allow_net_host,
                     task_timeout_s=args.task_timeout_seconds)
+    STATE["mode"] = args.mode
+    STATE["role"] = "worker" if args.mode == MODE_WORKER else "control"
+    STATE["worker_id"] = args.worker_id
+    STATE["control_url"] = args.control_url
+    if args.mode == MODE_WORKER:
+        # Worker protocol is exposed first; the local Pi execution loop is the next
+        # increment. Keeping mode explicit prevents a remote control plane from
+        # accidentally launching agents on the coordinator host.
+        sys.stderr.write("[scheduler] worker 模式已注册协议；请通过 /api/cluster/* 连接控制平面\n")
     STATE["host"] = args.host
     STATE["canonical_host"] = args.canonical_host
     STATE["scheduler"] = sch
     STATE["pi_path"] = pi_path
-    sch._dispatcher.start()
+    if args.mode == MODE_LOCAL:
+        sch._dispatcher.start()
 
     # 指标广播线程：每 5s 向 SSE 客户端推一帧 metrics（时钟对齐，避免漂移）
     def _metrics_loop():
