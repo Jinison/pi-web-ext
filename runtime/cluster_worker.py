@@ -9,6 +9,7 @@ container, or a microVM without changing the control-plane contract.
 from __future__ import annotations
 
 import json
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -76,11 +77,35 @@ class ClusterWorkerClient:
         })
 
     def run_once(self, execute: Callable[[dict[str, Any]], tuple[str, dict[str, Any], str]]) -> bool:
-        """Pull once, execute, and fenced-complete. Returns False when queue is empty."""
+        """Pull once, execute with lease renewal, and fenced-complete."""
         claim = self.claim()
         if not claim:
             return False
-        status, payload, error = execute(claim["task"])
+        stop_renew = threading.Event()
+        renewal_error: list[BaseException] = []
+
+        def renew_loop() -> None:
+            while not stop_renew.wait(10.0):
+                try:
+                    result = self.renew(claim)
+                    if not result.get("ok"):
+                        renewal_error.append(RuntimeError(result.get("error", "lease renewal rejected")))
+                        return
+                except BaseException as exc:
+                    renewal_error.append(exc)
+                    return
+
+        thread = threading.Thread(target=renew_loop, daemon=True, name=f"lease-{self.worker_id}")
+        thread.start()
+        try:
+            status, payload, error = execute(claim["task"])
+        except BaseException as exc:
+            status, payload, error = "failed", {}, str(exc)
+        finally:
+            stop_renew.set()
+            thread.join(timeout=1.0)
+        if renewal_error:
+            raise renewal_error[0]
         result = self.complete(claim, status, payload, error)
         if not result.get("ok"):
             raise RuntimeError(result.get("error", "remote completion rejected"))
