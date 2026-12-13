@@ -8,20 +8,26 @@
 <style>
   :root {
     --bg: #0D0E11; --panel: #14151A; --panel2: #1B1D24; --panel3: #22252E;
-    --line: #282B35; --txt: #E6E8EF; --dim: #9CA0AE; --accent: #5E6AD2;
+    --line: #282B35; --line-soft: rgba(255,255,255,.06);
+    --txt: #E6E8EF; --txt-strong: #F4F5F9; --dim: #9CA0AE; --accent: #7B86E8;
     --ok: #3DC9A0; --warn: #F2C94C; --err: #EB5757; --queued: #9CA0AE;
     --k-run: #5B9EF7; --k-turn: #A78BFA; --k-tool: #34D399; --k-phase: #7F8CA3;
     --wash-1: rgba(255,255,255,.03); --wash-2: rgba(255,255,255,.04); --wash-3: rgba(255,255,255,.05);
     --on-accent: #fff; --on-err: #fff;
     --badge-q-bg: #2c3642; --badge-run-bg: #0b3d2b; --badge-done-bg: #123c56;
     --badge-abort-bg: #3d2f0b; --badge-fail-bg: #3d1212;
-    --radius: 6px; --radius-lg: 8px;
+    --radius: 6px; --radius-lg: 10px;
     --shadow-overlay: 0 8px 24px rgba(0,0,0,.5);
+    /* 2026 密度/层级范式：卡片微内影 + 柔和投影，扁平不玻璃 */
+    --card-shadow: inset 0 1px 0 rgba(255,255,255,.02), 0 1px 3px rgba(0,0,0,.25);
+    --hover-lift: translateY(-1px);
+    --skeleton: linear-gradient(90deg, var(--panel2) 25%, var(--panel3) 50%, var(--panel2) 75%);
   }
   /* 亮色主题（data-theme 强制 或 系统偏好 + auto） */
   :root[data-theme="light"] {
     --bg: #F4F5F7; --panel: #FFFFFF; --panel2: #FFFFFF; --panel3: #EDEFF3;
-    --line: #D6D9E0; --txt: #1B1F27; --dim: #5A6270; --accent: #4F5AC4;
+    --line: #D6D9E0; --line-soft: rgba(0,0,0,.06);
+    --txt: #1B1F27; --txt-strong: #0F1219; --dim: #5A6270; --accent: #4F5AC4;
     --ok: #0E9F6E; --warn: #B7791F; --err: #C0392B; --queued: #5A6270;
     --k-run: #2E6FD8; --k-turn: #7C4DBE; --k-tool: #0E9F6E; --k-phase: #5A6578;
     --wash-1: rgba(0,0,0,.04); --wash-2: rgba(0,0,0,.06); --wash-3: rgba(0,0,0,.06);
@@ -30,12 +36,15 @@
     --badge-q-bg: #E4E7EC; --badge-run-bg: #D8F3E8; --badge-done-bg: #DFE4FB;
     --badge-abort-bg: #FAEFD3; --badge-fail-bg: #FADCDA;
     --shadow-overlay: 0 8px 24px rgba(30,35,50,.18);
+    --card-shadow: 0 1px 2px rgba(30,35,50,.06);
+    --skeleton: linear-gradient(90deg, #EDEFF3 25%, #F4F5F7 50%, #EDEFF3 75%);
   }
   :root[data-theme="light"] .task-head:hover { background: rgba(0,0,0,.04); }
   @media (prefers-color-scheme: light) {
     :root:not([data-theme="dark"]) {
       --bg: #F4F5F7; --panel: #FFFFFF; --panel2: #FFFFFF; --panel3: #EDEFF3;
-      --line: #D6D9E0; --txt: #1B1F27; --dim: #5A6270; --accent: #4F5AC4;
+      --line: #D6D9E0; --line-soft: rgba(0,0,0,.06);
+      --txt: #1B1F27; --txt-strong: #0F1219; --dim: #5A6270; --accent: #4F5AC4;
       --ok: #0E9F6E; --warn: #B7791F; --err: #C0392B; --queued: #5A6270;
       --k-run: #2E6FD8; --k-turn: #7C4DBE; --k-tool: #0E9F6E; --k-phase: #5A6578;
       --wash-1: rgba(0,0,0,.04); --wash-2: rgba(0,0,0,.06); --wash-3: rgba(0,0,0,.06);
@@ -44,6 +53,8 @@
       --badge-q-bg: #E4E7EC; --badge-run-bg: #D8F3E8; --badge-done-bg: #DFE4FB;
       --badge-abort-bg: #FAEFD3; --badge-fail-bg: #FADCDA;
       --shadow-overlay: 0 8px 24px rgba(30,35,50,.18);
+      --card-shadow: 0 1px 2px rgba(30,35,50,.06);
+      --skeleton: linear-gradient(90deg, #EDEFF3 25%, #F4F5F7 50%, #EDEFF3 75%);
     }
   }
   /* 硬编码色 → 令牌化（跟随主题） */
@@ -61,11 +72,16 @@
   }
   .log ::selection { background: rgba(94,106,210,.45); }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: var(--bg); color: var(--txt); font: 13px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+  body { background: var(--bg); color: var(--txt); font: 13px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; letter-spacing: -0.1px; }
+  b, strong { color: var(--txt-strong); font-weight: 600; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .num { font-variant-numeric: tabular-nums; }
+  /* 2026 范式：加载骨架屏（内容形占位）优先于 spinner */
+  .skeleton { background: var(--skeleton); background-size: 200% 100%; animation: skeleton-shimmer 1.4s ease infinite; border-radius: var(--radius); }
+  @keyframes skeleton-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
   header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
-  header h1 { font-size: 16px; font-weight: 600; letter-spacing: 1px; }
+  header h1 { font-size: 15px; font-weight: 600; letter-spacing: 0.2px; color: var(--txt-strong); }
   header .sub { color: var(--dim); font-size: 12px; }
   .conn { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
@@ -77,16 +93,16 @@
   .nav-tabs { display: flex; align-items: center; gap: 4px; margin-left: 4px; }
   .view { display: none; }
   .view.on { display: block; height: 100%; overflow-y: auto; }
-  .view-card { background: var(--panel2); border: 1px solid var(--line); border-radius: var(--radius-lg); margin: 12px; padding: 14px 16px; }
+  .view-card { background: var(--panel2); border: 1px solid var(--line); border-radius: var(--radius-lg); margin: 12px; padding: 18px 20px; box-shadow: var(--card-shadow); }
   .metric-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 12px; }
   .metric-grid .metrics-note { grid-column: 1 / -1; color: var(--dim); font-size: 11px; padding: 2px 2px 0; }
   .metric-card { background: var(--panel2); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 12px 14px; min-width: 0; }
   .metric-card.proc { grid-column: 1 / -1; }
   .metric-card.tools { grid-column: 1 / -1; }
   .kpi-strip { display: grid; grid-template-columns: repeat(4, minmax(84px, 1fr)) minmax(150px, 1.5fr); gap: 8px; padding: 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
-  .kpi { background: var(--panel2); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; min-width: 0; }
-  .kpi b { display: block; font-size: 20px; line-height: 1.15; font-variant-numeric: tabular-nums; }
-  .kpi span { color: var(--dim); font-size: 11px; }
+  .kpi { background: var(--panel2); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; min-width: 0; }
+  .kpi b { display: block; font-size: 22px; line-height: 1.15; font-variant-numeric: tabular-nums; color: var(--txt-strong); }
+  .kpi span { color: var(--dim); font-size: 11px; letter-spacing: 0.02em; }
   .kpi.ok b { color: var(--ok); } .kpi.queued b { color: var(--dim); } .kpi.err b { color: var(--err); }
   .kpi-host { align-self: center; color: var(--dim); font-size: 12px; padding: 0 8px; }
   .kpi-host b { color: var(--txt); font-variant-numeric: tabular-nums; }
@@ -101,11 +117,15 @@
     .nav-tabs .tab { padding: 4px 8px; }
   }
   @media (max-width: 640px) { .kpi b { font-size: 17px; } .kpi-strip { gap: 6px; padding: 8px; } }
-  label { display: block; font-size: 12px; color: var(--dim); margin: 10px 0 4px; }
+  label { display: block; font-size: 12px; color: var(--dim); margin: 14px 0 5px; }
   input[type=text], textarea, select {
     width: 100%; background: var(--panel2); border: 1px solid var(--line); color: var(--txt);
-    border-radius: 6px; padding: 8px 10px; font: inherit; outline: none;
+    border-radius: 6px; padding: 9px 12px; font: inherit; outline: none;
   }
+  .cwd-row { display: flex; gap: 8px; }
+  .cwd-row input { flex: 1; font-family: "SF Mono", Consolas, "Roboto Mono", monospace; font-size: 12px; }
+  .cwd-row button { flex: none; }
+  form .form-help { font-size: 11px; color: var(--dim); margin: 5px 0 0; }
   input:focus, textarea:focus, select:focus { border-color: var(--accent); }
   textarea { min-height: 90px; resize: vertical; }
   button {
@@ -139,12 +159,14 @@
   .task-list { padding: 8px 12px; }
   .task {
     background: var(--panel2); border: 1px solid var(--line); border-radius: 8px;
-    margin-bottom: 10px; overflow: hidden;
+    margin-bottom: 10px; overflow: hidden; box-shadow: var(--card-shadow);
+    transition: border-color .15s ease;
   }
-  .task-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; cursor: pointer; }
+  .task:hover { border-color: var(--line-soft); }
+  .task-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; cursor: pointer; }
   .task-head:hover { background: var(--wash-1); }
   .task.expanded .task-head { background: var(--wash-2); }
-  .badge { font-size: 11px; border-radius: 20px; padding: 2px 10px; font-weight: 600; white-space: nowrap; }
+  .badge { font-size: 11px; border-radius: 20px; padding: 2px 10px; font-weight: 600; white-space: nowrap; letter-spacing: 0.01em; }
   .badge.queued   { background: var(--badge-q-bg); color: var(--queued); }
   .badge.starting { background: var(--badge-q-bg); color: var(--queued); }
   .badge.running  { background: var(--badge-run-bg); color: var(--ok); }
@@ -158,7 +180,7 @@
   .chip.policy.engineering { color: var(--policy-engineering, #8ab4f8); border-color: var(--policy-engineering, #8ab4f8); }
   .chip.policy.verify-pass { color: var(--policy-pass, #81c995); border-color: var(--policy-pass, #81c995); }
   .chip.policy.verify-infra { color: var(--warn); border-color: var(--warn); }
-  .form-help { font-size: 11px; color: var(--dim); margin: -6px 0 8px; }
+  .form-help { font-size: 11px; color: var(--dim); margin: 5px 0 0; }
   .evidence-box { white-space: pre-wrap; word-break: break-word; font: 11px/1.5 ui-monospace, monospace; color: var(--dim); padding: 8px 10px; margin: 8px 0; border: 1px solid var(--line); border-radius: 6px; }
   .bridge-evidence > summary { cursor: pointer; color: var(--txt); font-weight: 600; }
   .bridge-evidence-body { max-height: 180px; overflow-y: auto; margin-top: 6px; }
@@ -172,11 +194,21 @@
   .resume-message-label { display: block; margin-bottom: 3px; color: var(--dim); font-size: 10px; }
   .resume-message.assistant { color: var(--txt); }
   .resume-message.pending { color: var(--dim); font-style: italic; }
+  /* ---- Pi 回复区：与日志分开的独立回复面板 ---- */
+  .reply-conversation { margin: 8px 0; border: 1px solid var(--accent); border-radius: 6px; background: var(--panel); }
+  .reply-conversation-title { padding: 7px 10px; font-weight: 600; color: var(--accent); border-bottom: 1px solid var(--line); }
+  .reply-conversation-title::before { content: "💬 "; }
+  .reply-conversation-messages { max-height: 420px; overflow-y: auto; }
+  .reply-message { padding: 8px 12px; border-bottom: 1px solid var(--line); white-space: pre-wrap; word-break: break-word; color: var(--txt); }
+  .reply-message:last-child { border-bottom: 0; }
+  .reply-message-label { display: block; margin-bottom: 3px; color: var(--dim); font-size: 10px; font-variant-numeric: tabular-nums; }
+  .reply-message.pending { color: var(--dim); font-style: italic; }
+  .detail-conversation { padding: 0 0 8px; }
   /* ---- GenUI 动态界面 ---- */
-  .task-context-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(220px,1fr)); gap: 8px; margin: 8px 0; }
+  .task-context-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(220px,1fr)); gap: 10px 12px; margin: 10px 0 4px; }
   .task-context-field { display: flex; flex-direction: column; gap: 4px; }
   .task-context-field textarea { min-height: 58px; font-size: 12px; }
-  .model-preset-row { display: grid; grid-template-columns: minmax(140px,1fr) minmax(220px,2fr) minmax(120px,.8fr); gap: 10px; margin: 8px 0; }
+  .model-preset-row { display: grid; grid-template-columns: minmax(140px,1fr) minmax(220px,2fr) minmax(120px,.8fr); gap: 12px; margin: 12px 0 4px; }
   .model-preset-row > div { display: flex; flex-direction: column; gap: 4px; }
   .model-preset-row select { width: 100%; }
   .task-console { border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); margin: 8px 0; padding: 10px 12px; }
@@ -189,6 +221,7 @@
   .task-type-chip { border-radius: 999px; border: 1px solid var(--line); padding: 2px 8px; font-size: 11px; color: var(--accent); }
   @media (max-width: 700px) { .model-preset-row { grid-template-columns: 1fr; } }
   .genui-host { padding: 10px 12px; border-top: 1px solid var(--line); background: var(--panel); }
+  .genui-empty-hint { color: var(--dim); font-size: 12px; font-style: italic; padding: 4px 0; }
   .genui-surface { border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); margin: 8px 0; overflow: hidden; }
   .genui-surface-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
   .genui-surface-head b { font-size: 13px; }
@@ -250,11 +283,17 @@
   .log-trunc { color: var(--dim); font-style: italic; padding: 4px 0; }
   .log-scroll-hint { float: right; color: var(--dim); font-size: 11px; }
   .tick { font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
-  .empty { text-align: center; color: var(--dim); padding: 30px 0; font-size: 13px; }
+  .empty { text-align: center; color: var(--dim); padding: 36px 16px; font-size: 13px; }
+  /* 2026 空态范式：不止"无数据"，给下一步动作 */
+  .empty-state { text-align: center; color: var(--dim); padding: 44px 20px; }
+  .empty-state .icon { font-size: 30px; margin-bottom: 10px; opacity: .7; }
+  .empty-state b { display: block; font-size: 14px; color: var(--txt); margin-bottom: 6px; font-weight: 600; }
+  .empty-state p { font-size: 12px; max-width: 380px; margin: 0 auto 14px; line-height: 1.6; }
   .toast-wrap { position: fixed; right: 16px; bottom: 16px; z-index: 99; display: flex; flex-direction: column; gap: 8px; }
-  .toast { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; font-size: 13px; box-shadow: 0 4px 16px rgba(0,0,0,.4); animation: slide .2s ease; }
+  .toast { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; font-size: 13px; box-shadow: var(--shadow-overlay); animation: slide .2s ease; }
   .toast.err { border-color: var(--err); color: var(--err); }
   @keyframes slide { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .toast { animation: none; } .bar > i { transition: none; } .mu-seg { transition: none; } .task-chev { transition: none; } }
   ::-webkit-scrollbar { width: 8px; height: 8px; }
   ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 4px; }
   ::-webkit-scrollbar-track { background: transparent; }
@@ -584,6 +623,25 @@
   }
 
   /* ---- 小屏 ---- */
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 90; display: flex; align-items: center; justify-content: center; }
+  .modal-backdrop[hidden] { display: none; }
+  .modal { width: min(680px, 92vw); max-height: 74vh; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-overlay); display: flex; flex-direction: column; padding: 14px; gap: 10px; }
+  .modal-head { display: flex; align-items: center; justify-content: space-between; }
+  .modal-head b { font-size: 14px; }
+  .modal-path { display: flex; align-items: center; gap: 8px; }
+  .modal-path code { flex: 1; font: 12px/1.4 "SF Mono", Consolas, "Roboto Mono", monospace; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; overflow-wrap: anywhere; }
+  .modal-list { flex: 1; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; min-height: 180px; }
+  .modal-list .entry { display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .modal-list .entry:last-child { border-bottom: 0; }
+  .modal-list .entry:hover { background: var(--wash-1); }
+  .modal-list .entry .name { font-size: 13px; color: var(--txt); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .modal-list .entry .pick { flex: none; font-size: 11px; padding: 3px 8px; visibility: hidden; }
+  .modal-list .entry:hover .pick { visibility: visible; }
+  .modal-list .entry.dir .name::before { content: "📁 "; }
+  .modal-list .entry.file .name { color: var(--dim); }
+  .modal-list .empty { color: var(--dim); font-size: 12px; padding: 16px; text-align: center; }
+  .modal-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+  .modal-actions .hint { margin-right: auto; color: var(--dim); font-size: 11px; }
   @media (max-width: 900px) {
     .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .kpi-host { grid-column: span 2; }
@@ -644,7 +702,11 @@
         <div class="form-help" id="taskTypeHelp" aria-live="polite">选择任务类型后会显示该类任务要提供的重点信息。</div>
         <div class="task-context-grid" id="taskContextFields"></div>
         <label for="fCwd">工作目录</label>
-        <input type="text" id="fCwd" placeholder="/path/to/repo" autocomplete="off" list="cwdList">
+        <div class="cwd-row">
+          <input type="text" id="fCwd" placeholder="/path/to/repo" autocomplete="off" list="cwdList" spellcheck="false">
+          <button type="button" class="ghost" id="btnBrowseCwd" title="浏览选择文件夹（受浏览器支持时）">浏览…</button>
+        </div>
+        <div class="form-help">留空使用默认工作目录；可从下拉历史里选，或点「浏览…」选择文件夹。</div>
         <datalist id="cwdList"></datalist>
         <label for="fWorkMode">工作模式</label>
         <select id="fWorkMode" aria-describedby="policyHelp">
@@ -679,6 +741,25 @@
 </div>
 
 <div class="toast-wrap" id="toasts"></div>
+
+<div class="modal-backdrop" id="cwdPickerBackdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-label="选择工作目录">
+    <div class="modal-head">
+      <b>选择工作目录</b>
+      <button type="button" class="menu-btn" id="cwdPickerClose" aria-label="关闭目录选择器">×</button>
+    </div>
+    <div class="modal-path">
+      <button type="button" class="ghost" id="cwdUp" title="上一级">↑ 上一级</button>
+      <code id="cwdPath"></code>
+    </div>
+    <div class="modal-list" id="cwdEntries"></div>
+    <div class="modal-actions">
+      <span class="hint">点目录进入；点右侧「选定」把当前路径填入表单</span>
+      <button type="button" class="ghost" id="cwdCancel">取消</button>
+      <button type="button" id="cwdChoose">选定当前目录</button>
+    </div>
+  </div>
+</div>
 
 <script>
 "use strict";
@@ -1037,7 +1118,7 @@ function upsertTask(t) {
 function removeStale(ids) {
   var cur = new Set(ids);
   Object.keys(tasks).forEach(function (id) {
-    if (!cur.has(id)) { delete tasks[id]; delete logs[id]; delete spans[id]; delete traceExpanded[id]; }
+    if (!cur.has(id)) { delete tasks[id]; delete logs[id]; delete spans[id]; delete traceExpanded[id]; delete detailTab[id]; delete detailTab[id]; }
   });
   // 详情/时间线态随数据摘除（快照对账路径，目标 id 已不在服务端）
   if (expandedId && !tasks[expandedId]) {
@@ -1055,7 +1136,7 @@ function removeStale(ids) {
 function forgetTask(id) {
   if (!id) return;
   tombstone[id] = Date.now();   // 幽灵复活防线：迟到的 upsertTask/appendLog/upsertSpan 一律丢弃
-  delete tasks[id]; delete logs[id]; delete spans[id]; delete traceExpanded[id];
+  delete tasks[id]; delete logs[id]; delete spans[id]; delete traceExpanded[id]; delete detailTab[id];
   delete collapsedT[id]; delete traceFit[id];
   // 若该任务有 span 拉取排队/在途/等待回调，一并清理（Task 4）
   spanFetchQueue = spanFetchQueue.filter(function (x) { return x !== id; });
@@ -1098,11 +1179,13 @@ function renderList() {
   $("tabCntActive").textContent = nActive;
   $("tabCntArch").textContent = nArch;
   if (!ids.length) {
-    box.innerHTML = QUERY
-      ? '<div class="empty">没有匹配「' + htmlEsc(QUERY) + '」的会话。</div>'
-      : (VIEW === "archived"
-        ? '<div class="empty">还没有已归档的会话。在卡片的操作栏点「归档」即可收起。</div>'
-        : '<div class="empty">暂无活跃任务。在左侧填入任务内容，点击「提交任务」即排队执行。</div>');
+    if (QUERY) {
+      box.innerHTML = '<div class="empty-state"><div class="icon">🔍</div><b>没有匹配「' + htmlEsc(QUERY) + '」的会话</b><p>换个关键词，或清空搜索查看全部会话。</p></div>';
+    } else if (VIEW === "archived") {
+      box.innerHTML = '<div class="empty-state"><div class="icon">🗄️</div><b>还没有已归档的会话</b><p>会话卡片操作栏（⋯）里的「归档」会把任务收起到这里，不删除任何数据。</p></div>';
+    } else {
+      box.innerHTML = '<div class="empty-state"><div class="icon">🚀</div><b>还没有活跃任务</b><p>在上方表单填写任务内容并提交，agent 会立即开始执行；运行中的任务会出现在这里。</p></div>';
+    }
     return;
   }
   var frag = document.createDocumentFragment();
@@ -1514,6 +1597,37 @@ function renderResumeConversation(id) {
     messages.appendChild(reply);
   });
 }
+function appendReplyConversation(parent, id) {
+  var box = el("section", "reply-conversation");
+  box.id = "reply-conversation-" + id;
+  box.appendChild(el("div", "reply-conversation-title", "Pi 回复"));
+  box.appendChild(el("div", "reply-conversation-messages"));
+  parent.appendChild(box);
+  renderReplyConversation(id);
+}
+function renderReplyConversation(id) {
+  var box = $("reply-conversation-" + id);
+  if (!box) return;
+  var messages = box.querySelector(".reply-conversation-messages");
+  if (!messages) return;
+  messages.innerHTML = "";
+  var records = (logs[id] && logs[id].log) || [];
+  var replies = records.filter(function (rec) {
+    return rec && rec.kind === "text" && rec.text != null && String(rec.text).trim();
+  });
+  if (!replies.length) {
+    var t = tasks[id] || {};
+    var live = t.status === "running" || t.status === "starting";
+    messages.appendChild(el("div", "reply-message pending", live ? "等待 Pi 回复…" : "暂无可见回复"));
+    return;
+  }
+  replies.forEach(function (rec) {
+    var reply = el("div", "reply-message assistant");
+    reply.appendChild(el("span", "reply-message-label", fmtTime(rec.ts)));
+    reply.appendChild(document.createTextNode(String(rec.text)));
+    messages.appendChild(reply);
+  });
+}
 function appendResumeConversation(parent, id) {
   var t = tasks[id] || {};
   if (!(t.parentTaskId || t.resumeOf)) return;
@@ -1533,6 +1647,7 @@ function ensureHistoryLog(id) {
     if (!r.ok) return;
     mergeLogRecords(L, r.records || []);
     renderResumeConversation(id);
+    renderReplyConversation(id);
     if (expandedId === id) {
       expandedLogRendered = null;
       var lb = $("log-" + id);
@@ -1752,31 +1867,36 @@ function renderDetail(id) {
   if (t.authorizationNote) vd.appendChild(el("div", "evidence-box", "授权说明：" + t.authorizationNote));
   if (t.evidence) vd.appendChild(el("div", "evidence-box", "证据：" + t.evidence));
   appendBridgeEvidence(vd, id);
+  appendReplyConversation(vd, id);
   appendResumeConversation(vd, id);
   // —— 操作行：插入（运行中）/追加（运行中）/基于此会话继续（历史终态） ——
   vd.appendChild(buildFollowUpRow(id, t));
-  // —— 子标签：日志 | 时间线（默认日志；traceExpanded[id] 为真 = 时间线） ——
+  // —— 子标签：对话 | 日志 | 时间线（默认对话；三个逻辑互不从属：对话看结果，日志看过程，时间线看性能） ——
   var dlTabs = el("div", "dl-tabs");
-  var traceOpen = !!traceExpanded[id];
-  var logTab = el("button", "tab" + (traceOpen ? "" : " on"), "日志");
-  logTab.setAttribute("role", "tab");
-  logTab.setAttribute("aria-selected", traceOpen ? "false" : "true");
-  logTab.onclick = function () { setDetailTab(id, "log"); };
-  dlTabs.appendChild(logTab);
-  var trTab = el("button", "tab" + (traceOpen ? " on" : ""), "时间线");
-  trTab.setAttribute("role", "tab");
-  trTab.setAttribute("aria-selected", traceOpen ? "true" : "false");
-  trTab.onclick = function () { setDetailTab(id, "trace"); };
-  dlTabs.appendChild(trTab);
+  var currentTab = detailTab[id] || "conversation";
+  function tabButton(name, label) {
+    var b = el("button", "tab" + (currentTab === name ? " on" : ""), label);
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", currentTab === name ? "true" : "false");
+    b.onclick = function () { setDetailTab(id, name); };
+    return b;
+  }
+  dlTabs.appendChild(tabButton("conversation", "对话"));
+  dlTabs.appendChild(tabButton("log", "日志"));
+  dlTabs.appendChild(tabButton("trace", "时间线"));
   vd.appendChild(dlTabs);
-  // —— 内容容器（两个都在 DOM，display 互斥切换） ——
+  // —— 内容容器（三个都在 DOM，display 互斥切换） ——
+  var conversationBox = el("div", "detail-conversation");
+  conversationBox.id = "conversation-" + id;
   var logBox = el("div", "log");
   logBox.id = "log-" + id;
-  logBox.style.display = traceOpen ? "none" : "";
-  vd.appendChild(logBox);
   var traceBox = el("div", "trace");
   traceBox.id = "trace-" + id;
-  traceBox.style.display = traceOpen ? "" : "none";
+  // 对话页：回复面板 + 续接消息（终态续接任务）；日志/时间线保持纯过程视图
+  appendReplyConversation(conversationBox, id);
+  appendResumeConversation(conversationBox, id);
+  vd.appendChild(conversationBox);
+  vd.appendChild(logBox);
   vd.appendChild(traceBox);
   // —— GenUI 动态界面挂载点（首个 surface 到达或快照恢复时渲染） ——
   var genuiHost = el("div", "genui-host");
@@ -1784,6 +1904,7 @@ function renderDetail(id) {
   genuiHost.style.display = "none";
   vd.appendChild(genuiHost);
   ensureUiSurfacesFromTask(id);
+  renderGenuiEmptyHint(id);
   // —— 底部活动条（展示性：非 Tab 焦点、无 role=button；Task 3 接入 Pulse 双槽绘制） ——
   var dp = el("div", "dpulse");
   dp.id = "dpulse-" + id;
@@ -1791,9 +1912,19 @@ function renderDetail(id) {
   // —— 首匹渲染 ——
   ensureHistoryLog(id);
   renderResumeConversation(id);
+  renderReplyConversation(id);
   renderExpandedLogNow(id);
-  if (traceOpen) renderTrace(id);
+  if (currentTab === "trace") renderTrace(id);
+  applyDetailTabVisibility(id);
 }
+function applyDetailTabVisibility(id) {
+  var tab = detailTab[id] || "conversation";
+  var boxes = { conversation: $("conversation-" + id), log: $("log-" + id), trace: $("trace-" + id) };
+  Object.keys(boxes).forEach(function (name) {
+    if (boxes[name]) boxes[name].style.display = name === tab ? "" : "none";
+  });
+}
+var detailTab = {};   // 会话详情当前子页签：conversation | log | trace
 /* 详情态轻量补丁：SSE task_update 到达且当前详情即该会话时，只原地更新状态面，不重建容器
    —— 保留 fuInput 半条指令、日志 scrollTop、子标签焦点；日志增量由 appendLog→renderExpandedLogNow 驱动 */
 function patchDetailStatus(id) {
@@ -1852,20 +1983,21 @@ function patchDetailStatus(id) {
   paintPulse(id);
 }
 function setDetailTab(id, tab) {
-  var isTrace = tab === "trace";
-  if (!!traceExpanded[id] === isTrace) return;
-  traceExpanded[id] = isTrace;
-  var lb = $("log-" + id), tb = $("trace-" + id);
-  if (lb) lb.style.display = isTrace ? "none" : "";
-  if (tb) tb.style.display = isTrace ? "" : "none";
-  // 子标签选中态同步
+  if (!("conversation,log,trace".split(",").includes(tab))) return;
+  if ((detailTab[id] || "conversation") === tab) return;
+  detailTab[id] = tab;
   var vd = $("viewDetail");
   if (vd) {
     var tbs = vd.querySelectorAll(".dl-tabs .tab");
-    if (tbs[0]) { tbs[0].classList.toggle("on", !isTrace); tbs[0].setAttribute("aria-selected", isTrace ? "false" : "true"); }
-    if (tbs[1]) { tbs[1].classList.toggle("on", isTrace); tbs[1].setAttribute("aria-selected", isTrace ? "true" : "false"); }
+    tbs.forEach(function (b, i) {
+      var names = ["conversation", "log", "trace"];
+      var on = names[i] === tab;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
   }
-  if (isTrace) ensureTrace(id, function () { renderTrace(id); });
+  applyDetailTabVisibility(id);
+  if (tab === "trace") ensureTrace(id, function () { renderTrace(id); });
 }
 function validateResumeResponse(r, sourceId) {
   if (r && r.code === "resume_unavailable") {
@@ -2088,6 +2220,7 @@ function appendLog(p) {
   var L = logs[tid];
   mergeLogRecords(L, p.records || []);
   renderResumeConversation(tid);
+  renderReplyConversation(tid);
   if (expandedId === tid) renderExpandedLogNow(tid);
 }
 
@@ -2348,6 +2481,22 @@ function renderUiSurfaces(tid) {
     host.appendChild(box);
   });
 }
+function renderGenuiEmptyHint(tid) {
+  // Render an explicit hint when the host exists but no surface has arrived;
+  // an invisible div is indistinguishable from a missing feature.
+  var host = $("genui-" + tid);
+  if (!host) return;
+  if ((uiSurfaces[tid] || []).length) { renderUiSurfaces(tid); return; }
+  var t = tasks[tid] || {};
+  if (t.historical || t.status === "done" || t.status === "failed" || t.status === "aborted") {
+    host.innerHTML = "";
+    host.style.display = "";
+    host.appendChild(el("div", "genui-empty-hint",
+      "本会话没有动态界面（GenUI）。Pi 在回复中输出 ```ui 围栏时才会生成。"));
+  } else {
+    host.style.display = "none";
+  }
+}
 /* ---------- 链路追踪（span 瀑布） ---------- */
 function upsertSpan(tid, span) {
   if (!span || !span.id) return;
@@ -2356,7 +2505,7 @@ function upsertSpan(tid, span) {
   if (!S) { S = spans[tid] = { byId: {}, order: [] }; }
   if (!S.byId[span.id]) S.order.push(span.id);
   S.byId[span.id] = span;
-  if (expandedId === tid && traceExpanded[tid]) renderTrace(tid);
+  if (expandedId === tid && detailTab[tid] === 'trace') renderTrace(tid);
   paintPulse(tid);   // SSE 累积直接推进运行中脉冲条
 }
 function ensureSpans(tid, cb) {
@@ -2407,7 +2556,7 @@ function settleSpanFetch(tid, r) {
     S2.failures = 0;
     var w = spanWait[tid];
     if (w) { delete spanWait[tid]; w.forEach(function (f) { f(); }); }
-    if (expandedId === tid && traceExpanded[tid]) renderTrace(tid);
+    if (expandedId === tid && detailTab[tid] === 'trace') renderTrace(tid);
   } else {
     S.failures = (S.failures || 0) + 1;
     if (S.failures === 1 && tasks[tid]) spanFetchQueue.push(tid);   // 静默重试一次；第二次失败由 .dim muted 兜底
@@ -2610,7 +2759,7 @@ function renderTrace(tid) {
   var live = t.status === "running" || t.status === "starting";
   if (live) {
     if (!traceTick) traceTick = setInterval(function () {
-      if (!expandedId || !traceExpanded[expandedId] || !(tasks[expandedId] || {}).status.match(/^(running|starting)$/)) {
+      if (!expandedId || detailTab[expandedId] !== 'trace' || !(tasks[expandedId] || {}).status.match(/^(running|starting)$/)) {
         clearInterval(traceTick); traceTick = null; return;
       }
       renderTrace(expandedId);
@@ -2623,7 +2772,7 @@ window.addEventListener("resize", function () {
   if (rtRsz) return;
   rtRsz = setTimeout(function () {
     rtRsz = null;
-    if (expandedId && traceExpanded[expandedId]) renderTrace(expandedId);
+    if (expandedId && detailTab[expandedId] === 'trace') renderTrace(expandedId);
   }, 120);
 });
 
@@ -2962,6 +3111,55 @@ function syncPolicyForm() {
 $("fWorkMode").addEventListener("change", syncPolicyForm);
 $("fAuthorization").addEventListener("change", syncPolicyForm);
 syncPolicyForm();
+/* ---------- 工作目录选择器：服务端枚举目录，点选代替手输 ---------- */
+var cwdPickerState = { path: "", picked: "" };
+function cwdPickerLoad(path) {
+  apiFetch("/api/fs/list?path=" + encodeURIComponent(path || "")).then(function (r) { return r.json(); }).then(function (r) {
+    if (!r.ok) { toast(r.error || "读取目录失败", true); return; }
+    cwdPickerState.path = r.path;
+    $("cwdPath").textContent = r.path;
+    var list = $("cwdEntries");
+    list.innerHTML = "";
+    if (!r.entries.length) list.appendChild(el("div", "empty", "（空目录）"));
+    r.entries.forEach(function (entry) {
+      var row = el("div", "entry " + (entry.dir ? "dir" : "file"));
+      row.appendChild(el("span", "name", entry.name));
+      var actions = el("span", "");
+      if (entry.dir) {
+        var open = el("button", "ghost pick", "进入");
+        open.type = "button";
+        open.onclick = function (ev) { ev.stopPropagation(); cwdPickerLoad(entry.path); };
+        row.appendChild(open);
+        row.onclick = function () { cwdPickerLoad(entry.path); };
+      } else {
+        row.appendChild(el("span", "hint", "文件"));
+      }
+      list.appendChild(row);
+    });
+  }).catch(function (x) { toast("读取目录失败: " + x, true); });
+}
+function cwdPickerOpen() {
+  cwdPickerLoad($("fCwd").value.trim());
+  $("cwdPickerBackdrop").hidden = false;
+  $("cwdPickerClose").focus();
+}
+function cwdPickerClose() { $("cwdPickerBackdrop").hidden = true; }
+$("btnBrowseCwd").addEventListener("click", cwdPickerOpen);
+$("cwdPickerClose").addEventListener("click", cwdPickerClose);
+$("cwdCancel").addEventListener("click", cwdPickerClose);
+$("cwdUp").addEventListener("click", function () {
+  apiFetch("/api/fs/list?path=" + encodeURIComponent(cwdPickerState.path)).then(function (r) { return r.json(); }).then(function (r) {
+    if (r.ok && r.parent) cwdPickerLoad(r.parent);
+  }).catch(function () {});
+});
+$("cwdChoose").addEventListener("click", function () {
+  if (cwdPickerState.path) { $("fCwd").value = cwdPickerState.path; rememberCwd(cwdPickerState.path); }
+  cwdPickerClose();
+});
+$("cwdPickerBackdrop").addEventListener("click", function (ev) { if (ev.target === $("cwdPickerBackdrop")) cwdPickerClose(); });
+document.addEventListener("keydown", function (ev) {
+  if (ev.key === "Escape" && !$("cwdPickerBackdrop").hidden) { ev.stopPropagation(); cwdPickerClose(); }
+});
 $("newTaskForm").addEventListener("submit", function (ev) {
   ev.preventDefault();
   var prompt = $("fPrompt").value.trim();
