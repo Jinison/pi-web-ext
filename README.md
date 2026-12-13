@@ -3,8 +3,9 @@
 把 pi coding agent 的 RPC 模式包装成**多 agent 并行任务队列 + 浏览器控制台**。纯 Python 3 标准库实现（零第三方依赖），前端为单文件静态页（无构建、无外链），面向完全离线的内网部署（Linux aarch64 / 银河麒麟 V10 实证，其他 Linux 亦可）。
 
 ```text
-浏览器(单文件 index.html) ──HTTP/SSE──> scheduler.py ──stdin/stdout JSONL──> pi --mode rpc × N
-                                       (纯标准库)                 (每 worker 一个子进程 = 1 个 agent)
+本地模式：浏览器 ──HTTP/SSE──> scheduler.py ──stdin/stdout JSONL──> pi --mode rpc × N
+远程模式：浏览器 ──HTTPS/SSE──> remote control plane ──pull/lease──> worker 节点 ──> Pi RPC
+                                       (纯标准库)                 (worker 可水平扩展)
                                               └─ 每任务独立 --session-dir + 独立 cwd
 ```
 
@@ -18,17 +19,28 @@
 - **双工作模式 + 授权门禁**：日常轻量 / 工程严谨；默认只读审计，写授权必须工程模式 + 授权说明
 - **安全隔离**：只读审计任务强制 OS 级隔离——Linux 用**包内自带 bubblewrap**（`runtime/bwrap-aarch64/`，GLIBC_2.17，目标机免装；缺失时回退系统 bwrap），macOS 用 sandbox-exec；无隔离工具时 fail-closed，`--allow-no-isolation` 可显式降级（明确不是安全边界）
 - **健壮性**：收尾证据采集 4s 预算防阻塞、任务级总超时、HTTP 请求体 1MB 上限、SSE 队列溢出降级、SQLite WAL + `synchronous=FULL`、终态索引与快照原子提交、Pi JSONL 崩溃恢复、token 不进 URL（Bearer）
+- **集群协议基础（实验）**：`local` 本地执行与 `remote` HTTP 控制平面；支持 worker 注册/心跳、pull claim、lease 过期回队列、递增 attempt、fencing token、幂等完成和 SQLite 事件分页/SSE 重放。`cluster_worker.py` 只提供传输与执行回调协议；`--mode worker` 的 Pi 执行桥尚未接通，当前明确拒绝启动，不能作为可部署的多机 worker。
 
 ## 安装与启动
 
 ```bash
 # 需要本机已有 pi 可执行文件；调度器用任意 Python 3.10+ 运行
 python3 runtime/scheduler.py \
+    --mode local \
     --pi ~/.local/pi/pi \
     --workers 4 --port 8199 \
     --state-dir ~/.local/state/pi-web-ext \
     --workdir /path/to/your/workspace
 # 浏览器打开 http://127.0.0.1:8199/
+
+# 远程控制平面：不在控制节点启动 Pi
+python3 runtime/scheduler.py \
+    --mode remote --host 0.0.0.0 --port 8199 \
+    --token "$PI_WEB_TOKEN" \
+    --state-dir ~/.local/state/pi-web-ext
+
+# worker CLI 暂不可用：--mode worker 会明确报 worker_execution_not_implemented 并退出。
+# 集群协议可用 ClusterWorkerClient + 自定义 execute 回调做开发验证；这不是 Pi 多机端到端实现。
 ```
 
 远程访问需 `--host 0.0.0.0 --token <token> --canonical-host <对外host>`（fail-closed：无 token 非回环监听拒绝启动；带 Origin/Referer 的写请求强制同源校验）。
@@ -46,7 +58,22 @@ python3 runtime/pi-session-import.py --scheduler-state ~/pi-web-state [--dry-run
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-129 项测试：RPC 协议对齐、resume 幂等/安全、隔离 fail-closed、证据门禁、任务超时、HTTP 上限、SQLite FULL/WAL 原子提交、Pi JSONL 重启恢复等。macOS 沙箱路径与 Linux bwrap 路径分别有单测覆盖。
+当前完整回归为 170 项通过，其中集群专项 21 项（`test_cluster.py` 10 项、`test_cluster_http.py` 11 项），另有单机状态/控制专项和证据工具自测；最近一次显式开启 ResourceWarning 的本机运行未记录资源警告。测试分为协议桩 RPC、前端 JavaScript、续接/持久化/隔离单元测试，以及真实回环 HTTP/SSE 集成测试。集群测试覆盖双连接/双进程竞争、租约递增与陈旧完成拒绝、幂等完成、远程重启保留队列/活跃租约、请求体边界和分页/实时事件。单机测试覆盖启动取消、无管道控制失败、单 worker 排队释放、终态晚到事件、会话管理重启恢复、模型下拉选择和压缩拒绝日志。
+
+真实本机 Pi 已验证普通任务、历史续接和运行中中止；运行时模型/思考级别设置获得 RPC 确认，但不代表新模型已完成生成。follow-up 的队列/请求日志不作为模型回复证据，长会话压缩成功路径也仍需验证。产品截图持续超时、旧长会话状态滞后尚未定根因；通过自动化不代表完成了单机全流程、真实多机 Pi、压力或公网安全验收。
+
+### 可追溯验收与截图留证
+
+完整流程见 [`tests/qa/TESTING.md`](tests/qa/TESTING.md)，风险场景目录见 [`tests/qa/scenarios.json`](tests/qa/scenarios.json)。每次先初始化唯一 run，自动化结果保留到 `tests/artifacts/qa/<run-id>/`，不覆盖历史；页面截图原图和编号红框标注图分开保存，记录步骤、断言、URL、时间与 SHA256。截图采集失败记 `EVIDENCE_MISSING`，未执行/未实现不能计为通过；后端并发与事务由日志/状态断言证明，不用截图替代。
+
+```sh
+python3 tests/qa/evidence.py init --label "本轮验收目的"
+python3 tests/qa/evidence.py suite --run <上一步输出的绝对目录>
+python3 tests/qa/evidence.py report --run <同一绝对目录>
+python3 tests/qa/evidence.py verify --run <同一绝对目录>
+```
+
+截图和会话日志默认本地留存，已加入 Git ignore；发布前需另生成脱敏副本。当前截图引擎存在超时阻塞，缺图页面用例不算视觉验收完成。
 
 ## GenUI：声明式动态界面（实验特性）
 
@@ -76,6 +103,8 @@ Button action=deploy，Choice action=pick_strategy 提供 blue-green/rolling。
 
 - aarch64/银河麒麟 V10 真机验收未完成（开发在 macOS，隔离路径有单测 + 真实 pi 端到端验证）
 - 只读审计的 bwrap 隔离依赖内核 user namespace 策略；部分容器/受限内核会拒绝，可用 `--allow-no-isolation` 降级
+- 集群协议仍是单控制节点 SQLite 版本，不支持共享网络盘上的 WAL 或多控制节点 HA；能力/容量路由、远程控制命令投递、会话文件传输、失联执行取消和多租户凭据隔离尚未完成
+- 集群 HTTP 集成使用回环服务和自定义 execute 回调，不是真实跨机器 Pi 执行；此前本地 Pi 返回 OK 的冒烟结果不可当作集群端到端结果
 - 详细验证记录见 `NOTES.md`
 
 ## 致谢

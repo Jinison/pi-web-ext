@@ -936,6 +936,13 @@ function dispatchSSEFrame(eventName, data) {
   var p;
   try { p = JSON.parse(data); } catch (e) { return; }
   if (eventName === "snapshot") { mergeSnapshot(p.tasks || []); return; }
+  if (eventName === "cluster_event") {
+    if (p.taskId) apiFetch("/api/tasks/" + encodeURIComponent(p.taskId)).then(function (r) {
+      if (!r.ok) return null;
+      return r.json();
+    }).then(function (r) { if (r && r.task) upsertTask(r.task); }).catch(function () {});
+    return;
+  }
   if (eventName === "task_created") { upsertTask(p.task); if (p.task && p.task.cwd) rememberCwd(p.task.cwd); return; }
   if (eventName === "task_update" || eventName === "task_finished") { upsertTask(p.task); return; }
   if (eventName === "task_log") { appendLog(p); return; }
@@ -957,10 +964,13 @@ function setConnState(ok) {
 }
 function connectSSE() {
   var attempt = 0;
+  var lastEventId = "";
   var currentAbort = null;
   function start() {
     currentAbort = new AbortController();
-    apiFetch("/api/events", { signal: currentAbort.signal, headers: { Accept: "text/event-stream" } })
+    var headers = { Accept: "text/event-stream" };
+    if (lastEventId) headers["Last-Event-ID"] = lastEventId;
+    apiFetch("/api/events", { signal: currentAbort.signal, headers: headers })
       .then(function (resp) {
         if (!resp.ok || !resp.body) throw new Error("SSE HTTP " + resp.status);
         attempt = 0;
@@ -976,12 +986,18 @@ function connectSSE() {
             while ((boundary = buffer.indexOf("\n\n")) >= 0) {
               var frame = buffer.slice(0, boundary).replace(/\r/g, "");
               buffer = buffer.slice(boundary + 2);
-              var name = "", dataLines = [];
+              var name = "", dataLines = [], frameId = null;
               frame.split("\n").forEach(function (line) {
                 if (line.indexOf("event:") === 0) name = line.slice(6).trim();
+                else if (line.indexOf("id:") === 0) frameId = line.slice(3).trim();
                 else if (line.indexOf("data:") === 0) dataLines.push(line.slice(5).trimStart());
               });
-              if (dataLines.length) dispatchSSEFrame(name, dataLines.join("\n"));
+              if (dataLines.length) {
+                // Propagate application errors to reconnect: never silently advance
+                // a durable cursor past an event that could not be applied.
+                dispatchSSEFrame(name, dataLines.join("\n"));
+                if (frameId !== null) lastEventId = frameId;
+              }
             }
             return pump();
           });
@@ -1123,7 +1139,10 @@ function buildAbortBtn(id, t) {
     ev.stopPropagation();
     if (openMenuId === id) closeMenu();
     postJSON("/api/tasks/" + id + "/abort", {},
-      function () { toast("已发送中止"); },
+      function (result) {
+        if (result.ok) toast("已发送中止");
+        else toast("中止未送达：任务可能已结束或进程尚未就绪", true);
+      },
       function (x) { toast("中止请求失败: " + x, true); });
   };
   return b;
@@ -1868,7 +1887,16 @@ function typeLabel(type) {
 var webPiModels = { providers: [], defaultProvider: "", defaultModel: "", defaultThinking: "" };
 function loadWebPiModels() {
   apiFetch("/api/models").then(function (r) { return r.json(); }).then(function (r) {
-    if (r.ok && r.models) { webPiModels = r.models; window.__webPiModels = webPiModels; renderModelPresetForm(); }
+    if (r.ok && r.models) {
+      webPiModels = r.models;
+      window.__webPiModels = webPiModels;
+      renderModelPresetForm();
+      // Deep links may render the detail before the model catalog arrives.
+      // Populate only an empty console, without resetting a user's selection.
+      var route = parseRoute();
+      if (route.name === "session" && expandedId === route.id &&
+          !(document.querySelector("#viewDetail .task-console select"))) renderDetail(route.id);
+    }
   }).catch(function () {});
 }
 function fillSelect(select, items, value, labelFn) {
@@ -1918,13 +1946,22 @@ function buildTaskConsole(id, t) {
     var mSel = document.createElement("select");
     var thWrap = el("div"); thWrap.appendChild(el("label", "", "思考级别"));
     var thSel = document.createElement("select");
-    function fillSessionModels() {
+    function refreshSessionThinking(preferredLevel) {
       var provider = models.find(function(p){return p.id===pSel.value;});
-      fillSelect(mSel,(provider&&provider.models||[]).map(function(m){return {value:m.id,label:m.name+" · "+m.id};}),t.piModel||t.defaultPiModel||"");
       var model = provider && provider.models.find(function(m){return m.id===mSel.value;});
-      fillSelect(thSel,(model&&model.thinkingLevels&&model.thinkingLevels.length?model.thinkingLevels:["off"]),t.piThinking||"high");
+      var levels = model && model.thinkingLevels && model.thinkingLevels.length ? model.thinkingLevels : ["off"];
+      var wanted = preferredLevel || thSel.value || t.piThinking || "high";
+      if (levels.indexOf(wanted) < 0) wanted = t.piThinking || "high";
+      fillSelect(thSel, levels, wanted);
     }
-    pSel.onchange=fillSessionModels; mSel.onchange=fillSessionModels; fillSessionModels();
+    function refreshSessionModels(preferredModel, preferredLevel) {
+      var provider = models.find(function(p){return p.id===pSel.value;});
+      fillSelect(mSel,(provider&&provider.models||[]).map(function(m){return {value:m.id,label:m.name+" · "+m.id};}),preferredModel || "");
+      refreshSessionThinking(preferredLevel);
+    }
+    pSel.onchange=function(){refreshSessionModels("", thSel.value);};
+    mSel.onchange=function(){refreshSessionThinking(thSel.value);};
+    refreshSessionModels(t.piModel||t.defaultPiModel||"", t.piThinking||"high");
     function submitControl(action,payload,successText){
       postJSON("/api/tasks/"+encodeURIComponent(id)+"/"+action,payload,function(r){
         if(r.ok){ toast(r.error || successText); apiFetch("/api/tasks/"+encodeURIComponent(id)).then(function(x){return x.json();}).then(function(x){if(x.task)upsertTask(x.task);}); }
@@ -2961,6 +2998,9 @@ $("newTaskForm").addEventListener("submit", function (ev) {
   $("submitHint").textContent = "提交中…";
   postJSON("/api/tasks", body,
     function (r) {
+      // SSE may be reconnecting or arrive before the submit callback; converge
+      // immediately from the authoritative POST result as well.
+      if (r.task) upsertTask(r.task);
       toast("任务已创建（" + r.task.id + "）：" + (r.task.status === "running" ? "已开始运行" : "已排队"));
       $("fPrompt").value = ""; $("fName").value = "";
       Array.prototype.forEach.call($("taskContextFields").querySelectorAll("textarea"), function (input) { input.value = ""; });

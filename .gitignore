@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+# Test runs contain screenshots, session state and runtime logs; keep them local.
+/tests/artifacts/
+# Local diagnostic summaries link to private runs and are not acceptance claims.
+/tests/qa/current_controls_result.json
+/tests/qa/screenshot_diagnosis.json
+/tests/qa/report_index.html

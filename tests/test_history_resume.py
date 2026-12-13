@@ -84,7 +84,9 @@ class HistoryResumeTests(unittest.TestCase):
             })
 
     def make_scheduler(self, td: str, token: str = "") -> scheduler.Scheduler:
-        return scheduler.Scheduler("/bin/cp", td, 1, td, token=token)
+        sch = scheduler.Scheduler("/bin/cp", td, 1, td, token=token)
+        self.addCleanup(sch.store.close)
+        return sch
 
     def make_source(self, sch: scheduler.Scheduler, td: str, *,
                     session_file: str | None = None,
@@ -280,6 +282,9 @@ class HistoryResumeTests(unittest.TestCase):
             "resume_unavailable_message": 'r.code === "resume_unavailable"' in html and "此会话没有可恢复上下文" in html,
             "post_json_raises_code": "err.code = data.code" in html and "throw err;" in html,
             "post_json_preserves_code": ".catch(function (e) { fail(e); })" in html,
+            "detail_model_change_preserves_selection": "mSel.onchange=function(){refreshSessionThinking(thSel.value);}" in html,
+            "detail_provider_change_rebuilds_models": "pSel.onchange=function(){refreshSessionModels(\"\", thSel.value);}" in html,
+            "detail_thinking_level_fallback_is_valid": "if (levels.indexOf(wanted) < 0) wanted = t.piThinking || \"high\";" in html,
             "resume_unavailable_toast": 'x && x.code === "resume_unavailable"' in html and "此会话没有可恢复上下文，无法续接" in html,
             "bridge_evidence_collapsed": "(data.events || []).slice(-30).forEach" in html and 'var details = document.createElement("details")' in html and "body.appendChild(details)" in html,
         }
@@ -386,7 +391,9 @@ process.stdout.write(ok?'OK':'FAIL '+JSON.stringify(requests));
             store_b = scheduler.SessionStore(Path(td) / "state.db")
             self.setUp()  # 清空全局内存态，模拟第二个进程首次加载
             b = self.make_scheduler(td)
+            b.store.close()
             b.store = store_b
+            self.addCleanup(store_b.close)
             barrier = threading.Barrier(2)
             results: dict[str, scheduler.Task] = {}
             errors: list[Exception] = []
@@ -470,10 +477,12 @@ process.stdout.write(ok?'OK':'FAIL '+JSON.stringify(requests));
         """claim 已绑定 child 时，新连接立即复用，不等待。"""
         with tempfile.TemporaryDirectory() as td:
             store = scheduler.SessionStore(Path(td) / "state.db")
+            self.addCleanup(store.close)
             bound = store.claim_resume("bound-key", "", "p1", "parent", "message", "digest")
             self.assertEqual(bound, "")
             store.bind_resume_claim("bound-key", "child-1")
             second = scheduler.SessionStore(Path(td) / "state.db")
+            self.addCleanup(second.close)
             self.assertEqual(
                 second.claim_resume("bound-key", "", "p1", "parent", "message", "digest"),
                 "child-1")
@@ -482,6 +491,7 @@ process.stdout.write(ok?'OK':'FAIL '+JSON.stringify(requests));
         """原进程崩溃留下空 claim 时，超过宽限期后可以被新请求占用。"""
         with tempfile.TemporaryDirectory() as td:
             store = scheduler.SessionStore(Path(td) / "state.db")
+            self.addCleanup(store.close)
             store.claim_resume("stale-key", "", "p1", "parent", "message", "digest")
             store.conn.execute(
                 "UPDATE resume_claims SET created_at=? WHERE claim_key=?",
@@ -857,6 +867,7 @@ process.stdout.write(ok?'OK':'FAIL '+JSON.stringify(requests));
         """close() 关闭连接、幂等可重复调用；closed 后读取方法必须 fail-fast 抛 ProgrammingError。"""
         with tempfile.TemporaryDirectory() as td:
             store = scheduler.SessionStore(Path(td) / "state.db")
+            self.addCleanup(store.close)
             store.close()
             with self.assertRaises(sqlite3.ProgrammingError):
                 store.conn.execute("SELECT 1")
@@ -876,6 +887,7 @@ process.stdout.write(ok?'OK':'FAIL '+JSON.stringify(requests));
         """close 后 _one/_all 底层路径也必须抛 ProgrammingError（通过 row/rows 触发）。"""
         with tempfile.TemporaryDirectory() as td:
             store = scheduler.SessionStore(Path(td) / "state.db")
+            self.addCleanup(store.close)
             self.assertIsNone(store.row("does-not-exist"))
             self.assertEqual(store.rows(), [])
             store.close()
@@ -945,6 +957,7 @@ process.stdout.write(ok?'OK':'FAIL '+JSON.stringify(requests));
     def test_resume_claim_rechecks_conflict_fields(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             store = scheduler.SessionStore(Path(td) / "state.db")
+            self.addCleanup(store.close)
             store.claim_resume("same", "child-1", "p1", "parent", "message", "session")
             with self.assertRaises(scheduler.ResumeError):
                 store.claim_resume("same", "child-2", "p2", "other-parent", "other", "other-session")
@@ -952,6 +965,7 @@ process.stdout.write(ok?'OK':'FAIL '+JSON.stringify(requests));
     def test_claim_resume_rejects_unbound_foreign_fields_without_waiting(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             store = scheduler.SessionStore(Path(td) / "state.db")
+            self.addCleanup(store.close)
             store.claim_resume("foreign", "child-1", "p1", "parent", "message", "session")
             with self.assertRaises(scheduler.ResumeError):
                 store.claim_resume("foreign", "child-2", "p2", "parent", "message", "session",
@@ -970,6 +984,7 @@ process.stdout.write(ok?'OK':'FAIL '+JSON.stringify(requests));
             for field in fields:
                 with self.subTest(bound=bound, field=field), tempfile.TemporaryDirectory() as td:
                     store = scheduler.SessionStore(Path(td) / "state.db")
+                    self.addCleanup(store.close)
                     original_child = "child-1" if bound else ""
                     store.claim_resume("key", original_child, good["principal_hash"],
                                        good["parent_task_id"], "message", good["session_digest"])
@@ -1004,6 +1019,7 @@ process.stdout.write(ok?'OK':'FAIL '+JSON.stringify(requests));
             for field in fields:
                 with self.subTest(bound=bound, field=field), tempfile.TemporaryDirectory() as td:
                     store = scheduler.SessionStore(Path(td) / "state.db")
+                    self.addCleanup(store.close)
                     original_child = "child-1" if bound else ""
                     store.claim_resume("key", original_child, good["principal_hash"],
                                        good["parent_task_id"], "message", good["session_digest"])
@@ -1033,6 +1049,7 @@ process.stdout.write(ok?'OK':'FAIL '+JSON.stringify(requests));
     def test_resume_claim_table_is_atomic_under_concurrency(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             store = scheduler.SessionStore(Path(td) / "state.db")
+            self.addCleanup(store.close)
             key = "claim-key"
             results = []
 
