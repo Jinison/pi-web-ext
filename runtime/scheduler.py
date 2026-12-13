@@ -3029,8 +3029,13 @@ class Scheduler:
                     line = proc.stderr.readline()
                     if not line:
                         break
+                    text = line.decode("utf-8", "replace").rstrip("\n")
                     with err_records_lock:
-                        err_records.append(line.decode("utf-8", "replace").rstrip("\n"))
+                        err_records.append(text)
+                    # stderr is diagnostic, but the first lines are usually the real
+                    # launch failure (sandbox/permissions); surface them immediately
+                    # instead of leaving the user with pipe-noise only.
+                    self._append_log(task.id, {"kind": "error", "text": f"[pi-stderr] {text}"}, broadcast=True)
             except Exception:
                 pass
 
@@ -3125,7 +3130,14 @@ class Scheduler:
                 return
             self._close_process_streams(proc)
             status = ABORTED if task.status in (STARTING,) and self._stop.is_set() else FAILED
-            self._finish_task(task, status, error=f"pi 进程退出（code={proc.returncode}）未收到 agent_settled。stderr 尾部:\n{err_tail}")
+            err_tail = "\n".join(err_records[-8:])
+            hint = ""
+            if "sandbox_apply: Operation not permitted" in err_tail or "sandbox-exec" in err_tail:
+                hint = ("；macOS sandbox-exec 被系统拒绝（常见于宿主/容器内核限制）。"
+                        "只读审计隔离无法启用：确认目标机允许 sandbox-exec，或以 --allow-no-isolation 显式降级运行。")
+            elif err_tail:
+                hint = "；请查看上方 [pi-stderr] 行定位启动失败原因。"
+            self._finish_task(task, status, error=f"pi 进程退出（code={proc.returncode}）未收到 agent_settled{hint}。stderr 尾部:\n{err_tail}")
         else:
             status, error = self._settled_finish_status(task)
             self._finish_task(task, status, error=error)
@@ -4324,6 +4336,33 @@ class HttpHandler(BaseHTTPRequestHandler):
                              "recentCwds": sch.recent_cwds()})
         elif path == "/api/stats":
             self._send_json({"ok": True, "stats": self.scheduler_stats()})
+        elif path == "/api/fs/list":
+            # Local scheduler only: enumerate a directory so the browser can pick
+            # a workdir instead of hand-typing paths. Loopback/authorized use.
+            sch: Scheduler = STATE.get("scheduler")  # type: ignore[assignment]
+            q = parse_qs(parsed.query)
+            raw = (q.get("path", [""])[0] or "").strip()
+            target = raw or (sch.default_workdir if sch else "")
+            try:
+                base = Path(target).resolve()
+                if not base.is_dir():
+                    self._send_json({"ok": False, "error": "目录不存在", "path": str(base)}, 400)
+                    return
+                entries = []
+                for child in sorted(base.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+                    if child.name.startswith("."):
+                        continue
+                    try:
+                        entries.append({"name": child.name, "dir": child.is_dir(),
+                                        "path": str(child)})
+                    except OSError:
+                        continue
+                parent = str(base.parent) if base.parent != base else ""
+                self._send_json({"ok": True, "path": str(base), "parent": parent,
+                                 "defaultWorkdir": sch.default_workdir if sch else "",
+                                 "entries": entries[:400]})
+            except OSError as exc:
+                self._send_json({"ok": False, "error": f"无法读取目录: {exc}"}, 400)
         elif path == "/api/events":
             self._serve_sse()
         elif path == "/api/metrics":
