@@ -187,6 +187,7 @@ class BridgeGateTests(unittest.TestCase):
     def test_message_end_flushes_text_without_text_end(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             store = scheduler.SessionStore(Path(td) / "state.db")
+            self.addCleanup(store.close)
             sch = scheduler.Scheduler.__new__(scheduler.Scheduler)
             sch.store = store
             task = scheduler.Task(id="tid-message-end", name="t", cwd=td, prompt="p")
@@ -207,6 +208,7 @@ class BridgeGateTests(unittest.TestCase):
     def test_rejected_prompt_record_sets_failure_reason_and_error_log(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             store = scheduler.SessionStore(Path(td) / "state.db")
+            self.addCleanup(store.close)
             sch = scheduler.Scheduler.__new__(scheduler.Scheduler)
             sch.store = store
             task = scheduler.Task(id="tid-rejected-e2e", name="t", cwd=td, prompt="p",
@@ -230,7 +232,7 @@ class BridgeGateTests(unittest.TestCase):
             finally:
                 with scheduler.STATE["lock"]:
                     scheduler.STATE["tasks"].pop(task.id, None)
-                store.conn.close()
+                store.close()
 
     def test_evidence_summary_rejects_empty_required_events(self) -> None:
         events = [
@@ -418,7 +420,7 @@ class BridgeGateTests(unittest.TestCase):
                 self.assertTrue(summary["checklist"]["constraint_survival_report"])
                 self.assertTrue(summary["checklist"]["spawn_mapping_or_na"])
             finally:
-                store.conn.close()
+                store.close()
 
     def test_collect_bridge_evidence_rejects_outside_session_file(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -464,7 +466,7 @@ class BridgeGateTests(unittest.TestCase):
                 self.assertEqual(checks[0]["status"], "error")
                 self.assertIn("outside task session directory", checks[0]["payload"]["error"])
             finally:
-                store.conn.close()
+                store.close()
 
     def test_bridge_evidence_query_after_cursor_and_sse_overflow(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -508,7 +510,7 @@ class BridgeGateTests(unittest.TestCase):
             finally:
                 with scheduler.STATE["lock"]:
                     scheduler.STATE["tasks"].pop(task.id, None)
-                store.conn.close()
+                store.close()
 
     def test_evidence_summary_checklist_and_dropped_visibility(self) -> None:
         events = [

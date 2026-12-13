@@ -114,6 +114,7 @@ class LuoboPolicyTests(unittest.TestCase):
             conn.close()
 
             store = scheduler.SessionStore(db)
+            self.addCleanup(store.close)
             row = store.row("20261207_120000_abcdef")
             self.assertIsNotNone(row)
             self.assertEqual(row["work_mode"], "daily")
