@@ -234,7 +234,9 @@ class GenuiSchedulerTests(unittest.TestCase):
             })
 
     def make_scheduler(self, td: str) -> scheduler.Scheduler:
-        return scheduler.Scheduler("/bin/true", td, 1, td)
+        sch = scheduler.Scheduler("/bin/true", td, 1, td)
+        self.addCleanup(sch.store.close)
+        return sch
 
     FAKE_PI_SPEC = spec_json({"type": "Card", "title": "部署预检", "children": [
         {"type": "Metric", "label": "检查项", "value": "3/3"},
@@ -318,7 +320,7 @@ class GenuiSchedulerTests(unittest.TestCase):
             task.status = scheduler.RUNNING
             sent: list[dict] = []
             with unittest.mock.patch.object(scheduler.Scheduler, "_send_to_worker",
-                                            side_effect=lambda t, c: sent.append(c)):
+                                            side_effect=lambda t, c: (sent.append(c) or True)):
                 result = sch.ui_action(task.id, {
                     "surfaceId": "main", "action": "deploy", "actionLabel": "发布",
                     "values": {"env": "prod"},
@@ -394,6 +396,7 @@ class GenuiSchedulerTests(unittest.TestCase):
                 status=scheduler.DONE, session_dir=task.session_dir, historical=True,
             )
             sch2 = scheduler.Scheduler("/bin/true", td, 1, td)
+            self.addCleanup(sch2.store.close)
             # _load_history 已把任务载入 STATE；直接取该实例并触发懒加载
             hist = scheduler.STATE["tasks"].get(task.id)
             if hist is None or not hist.historical:
@@ -423,7 +426,7 @@ class GenuiSchedulerTests(unittest.TestCase):
             sent: list[dict] = []
             try:
                 with unittest.mock.patch.object(scheduler.Scheduler, "_send_to_worker",
-                                                side_effect=lambda t, c: sent.append(c)):
+                                                side_effect=lambda t, c: (sent.append(c) or True)):
                     req = urllib.request.Request(
                         f"http://127.0.0.1:{server.server_port}/api/tasks/{task.id}/ui-action",
                         data=json.dumps({"surfaceId": "main", "action": "deploy",
@@ -438,6 +441,8 @@ class GenuiSchedulerTests(unittest.TestCase):
                 self.assertEqual(sent[0]["type"], "steer")
             finally:
                 server.shutdown()
+                server.server_close()
+                thread.join(timeout=2)
 
 
 if __name__ == "__main__":

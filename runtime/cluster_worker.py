@@ -24,6 +24,7 @@ class ClusterWorkerClient:
     token: str = ""
     capabilities: Optional[dict[str, Any]] = None
     timeout: float = 30.0
+    heartbeat_interval: float = 10.0
 
     def _request(self, path: str, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         data = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -41,10 +42,13 @@ class ClusterWorkerClient:
         return body
 
     def register(self) -> dict[str, Any]:
-        return self._request("/api/cluster/workers/register", {
+        result = self._request("/api/cluster/workers/register", {
             "workerId": self.worker_id,
             "capabilities": self.capabilities or {},
         })
+        if result.get("heartbeatInterval"):
+            self.heartbeat_interval = max(1.0, float(result["heartbeatInterval"]))
+        return result
 
     def heartbeat(self) -> dict[str, Any]:
         return self._request("/api/cluster/workers/heartbeat", {"workerId": self.worker_id})
@@ -85,7 +89,7 @@ class ClusterWorkerClient:
         renewal_error: list[BaseException] = []
 
         def renew_loop() -> None:
-            while not stop_renew.wait(10.0):
+            while not stop_renew.wait(max(0.25, self.heartbeat_interval)):
                 try:
                     result = self.renew(claim)
                     if not result.get("ok"):
@@ -117,7 +121,7 @@ class ClusterWorkerClient:
         last_heartbeat = 0.0
         while not stop():
             now = time.time()
-            if now - last_heartbeat >= 10.0:
+            if now - last_heartbeat >= self.heartbeat_interval:
                 self.heartbeat()
                 last_heartbeat = now
             if not self.run_once(execute):

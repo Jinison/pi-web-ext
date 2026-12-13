@@ -29,7 +29,9 @@ class PersistenceTests(unittest.TestCase):
             })
 
     def make_scheduler(self, root: str) -> scheduler.Scheduler:
-        return scheduler.Scheduler("/bin/true", root, 1, root)
+        sch = scheduler.Scheduler("/bin/true", root, 1, root)
+        self.addCleanup(sch.store.close)
+        return sch
 
     def make_task(self, sch: scheduler.Scheduler, *, status: str = scheduler.QUEUED) -> scheduler.Task:
         task = scheduler.Task(

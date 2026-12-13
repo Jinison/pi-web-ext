@@ -145,6 +145,8 @@ class Task:
     # ---- 运行期协议状态机字段（必须先初始化：_wait_for_settled / _handle_record 直接读写）----
     settled: bool = False          # 收到 agent_settled（真正空闲信号）
     abort_requested: bool = False  # agent_settled.aborted 标记
+    cancel_before_prompt: bool = False  # 启动窗口取消：不得在此之后发送 prompt
+    prompt_sent: bool = False      # 与 cancel_before_prompt 在 STATE["lock"] 下串行化
     prompt_handled: bool = False   # prompt disposition == "handled"（本轮不会起跑）
     prompt_rejected: bool = False  # prompt 被拒
     provider_error: str = ""       # provider/模型网关错误；不能按成功 done 收尾
@@ -1025,8 +1027,12 @@ class SessionStore:
         self._lock = threading.Lock()
         self._closed = False
         self.conn = sqlite3.connect(str(path), check_same_thread=False, timeout=30.0)
-        self.conn.row_factory = sqlite3.Row
-        self._migrate_schema()
+        try:
+            self.conn.row_factory = sqlite3.Row
+            self._migrate_schema()
+        except BaseException:
+            self.close()
+            raise
 
     def close(self) -> None:
         """幂等关闭连接；关闭后的读写一律 fail-fast，不允许静默降级。"""
@@ -1264,15 +1270,18 @@ class SessionStore:
         return out
 
     def reap_expired_task_leases(self, now: Optional[float] = None) -> int:
-        """Return expired attempts to queued; stale workers cannot keep a task invisible."""
-        now = float(now or time.time())
+        """Requeue expired active attempts; retain their monotonically increasing identity."""
+        self._ensure_open()
+        now = float(time.time() if now is None else now)
         with self._lock, self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
             rows = self.conn.execute(
-                "SELECT task_id,worker_id,attempt,fencing_token FROM task_leases WHERE lease_until<?", (now,)
+                "SELECT l.* FROM task_leases l JOIN sessions s ON s.id=l.task_id "
+                "WHERE l.lease_until<? AND s.status IN ('starting','running')", (now,)
             ).fetchall()
             for row in rows:
                 self.conn.execute(
-                    "UPDATE sessions SET status='queued',last_activity_at=? WHERE id=? AND status IN ('starting','running')",
+                    "UPDATE sessions SET status='queued',last_activity_at=? WHERE id=?",
                     (now, row["task_id"]),
                 )
                 self.conn.execute(
@@ -1280,8 +1289,9 @@ class SessionStore:
                     (row["task_id"], "task.lease_expired", row["worker_id"], row["attempt"],
                      row["fencing_token"], "{}", now),
                 )
-                self.conn.execute("DELETE FROM task_leases WHERE task_id=? AND fencing_token=?",
-                                  (row["task_id"], row["fencing_token"]))
+                # Keep the last attempt so a later claim cannot reuse its number.
+                self.conn.execute("UPDATE task_leases SET lease_until=0,updated_at=? WHERE task_id=?",
+                                  (now, row["task_id"]))
         return len(rows)
 
     def claim_remote_task(self, worker_id: str, *, lease_s: float = CLUSTER_DEFAULT_LEASE_S,
@@ -1351,29 +1361,48 @@ class SessionStore:
                              error: str = "") -> dict[str, Any]:
         if status not in (DONE, FAILED, ABORTED):
             return {"ok": False, "error": "invalid_terminal_status"}
-        now = time.time()
+        self._ensure_open()
+        event_payload = dict(payload or {})
+        if error:
+            event_payload["error"] = error[:2000]
+        data = json.dumps(event_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        if len(data.encode("utf-8")) > CLUSTER_EVENT_MAX_BYTES:
+            raise ValueError("cluster event payload too large")
         with self._lock, self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            now = time.time()
             lease = self.conn.execute(
-                "SELECT * FROM task_leases WHERE task_id=? AND worker_id=? AND attempt=? AND fencing_token=? "
-                "AND lease_until>=?", (task_id, worker_id, int(attempt), fencing_token, now),
+                "SELECT * FROM task_leases WHERE task_id=? AND worker_id=? AND attempt=? AND fencing_token=?",
+                (task_id, worker_id, int(attempt), fencing_token),
             ).fetchone()
             if lease is None:
                 return {"ok": False, "error": "stale_lease", "taskId": task_id}
-            changed = self.conn.execute(
-                "UPDATE sessions SET status=?,end_reason=?,error=?,ended_at=?,last_activity_at=? WHERE id=? AND status IN ('queued','starting','running')",
-                (status, "remote_worker", error[:2000], now, now, task_id),
-            ).rowcount
-            if changed != 1:
+            existing = self.conn.execute("SELECT status,end_reason FROM sessions WHERE id=?", (task_id,)).fetchone()
+            if existing is None:
                 return {"ok": False, "error": "task_not_active", "taskId": task_id}
-            event_payload = payload or {}
-            if error:
-                event_payload = dict(event_payload, error=error[:2000])
-            data = json.dumps(event_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            if existing["status"] in (DONE, FAILED, ABORTED):
+                saved = self.conn.execute(
+                    "SELECT payload FROM cluster_events WHERE task_id=? AND worker_id=? AND attempt=? "
+                    "AND fencing_token=? AND event_type='task.completed' ORDER BY seq DESC LIMIT 1",
+                    (task_id, worker_id, int(attempt), fencing_token),
+                ).fetchone()
+                if (existing["status"] == status and existing["end_reason"] == "remote_worker"
+                        and saved is not None and saved["payload"] == data):
+                    return {"ok": True, "taskId": task_id, "status": status, "idempotent": True}
+                return {"ok": False, "error": "completion_conflict", "taskId": task_id}
+            if lease["lease_until"] <= now:
+                return {"ok": False, "error": "stale_lease", "taskId": task_id}
+            self.conn.execute(
+                "UPDATE sessions SET status=?,end_reason=?,error=?,ended_at=?,last_activity_at=? WHERE id=?",
+                (status, "remote_worker", error[:2000], now, now, task_id),
+            )
             self.conn.execute(
                 "INSERT INTO cluster_events(task_id,event_type,worker_id,attempt,fencing_token,payload,created_at) VALUES(?,?,?,?,?,?,?)",
                 (task_id, "task.completed", worker_id, int(attempt), fencing_token, data, now),
             )
-            self.conn.execute("DELETE FROM task_leases WHERE task_id=? AND fencing_token=?", (task_id, fencing_token))
+            # Keep identity for duplicate completion acknowledgement, but never renew a terminal attempt.
+            self.conn.execute("UPDATE task_leases SET lease_until=0,updated_at=? WHERE task_id=?",
+                              (now, task_id))
         return {"ok": True, "taskId": task_id, "status": status}
 
     # ---- 行读 ----
@@ -1628,7 +1657,11 @@ class Scheduler:
                  attention_limit: int = ATTENTION_LIMIT_DEFAULT,
                  allow_no_isolation: bool = False,
                  allow_net_host: str = "",
-                 task_timeout_s: float = 0.0):
+                 task_timeout_s: float = 0.0,
+                 mode: str = MODE_LOCAL):
+        if mode not in (MODE_LOCAL, MODE_REMOTE):
+            raise ValueError("unsupported scheduler mode")
+        self.mode = mode
         self.pi_path = pi_path
         self.attention_limit = min(int(attention_limit), ATTENTION_LIMIT_DEFAULT)
         self.allow_no_isolation = bool(allow_no_isolation)
@@ -1649,6 +1682,7 @@ class Scheduler:
         self.token = token
         self._resume_lock = threading.Lock()
         STATE["token"] = token
+        STATE["mode"] = mode
         STATE["attention_limit"] = self.attention_limit
 
         # 每个 worker 一个状态槽（含指标累计字段：runs/busy_seconds/busy_since）
@@ -1709,7 +1743,32 @@ class Scheduler:
     def claim_remote_task(self, worker_id: str, capabilities: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
         if not re.match(CLUSTER_WORKER_ID_RE, worker_id) or self.store is None:
             return None
-        return self.store.claim_remote_task(worker_id, capabilities=capabilities)
+        claim = self.store.claim_remote_task(worker_id, capabilities=capabilities)
+        if claim:
+            task = self._refresh_remote_task(str(claim["taskId"]))
+            if task is not None:
+                self._emit({"type": "task_update", "task": self.task_json(task)})
+        return claim
+
+    def _refresh_remote_task(self, tid: str) -> Optional[Task]:
+        """Refresh durable remote status without replacing live log/span buffers."""
+        if self.store is None:
+            return None
+        row = self.store.row(tid)
+        if row is None:
+            return None
+        with STATE["lock"]:
+            task = STATE["tasks"].get(tid)
+            if task is None:
+                task = self._row_to_task(row)
+                STATE["tasks"][tid] = task
+                STATE["order"].append(tid)
+            task.status = row["status"]
+            task.started_at = row["started_at"]
+            task.finished_at = row["ended_at"]
+            task.end_reason = row["end_reason"] or ""
+            task.error = row["error"] or ""
+            return task
 
     def renew_remote_task(self, worker_id: str, body: dict[str, Any]) -> dict[str, Any]:
         if self.store is None:
@@ -1721,11 +1780,16 @@ class Scheduler:
     def complete_remote_task(self, worker_id: str, body: dict[str, Any]) -> dict[str, Any]:
         if self.store is None:
             return {"ok": False, "error": "cluster_store_unavailable"}
-        return self.store.complete_remote_task(
+        result = self.store.complete_remote_task(
             worker_id, str(body.get("taskId") or ""), int(body.get("attempt") or 0),
             str(body.get("fencingToken") or ""), str(body.get("status") or ""),
             body.get("payload") if isinstance(body.get("payload"), dict) else {},
             str(body.get("error") or ""))
+        if result.get("ok"):
+            task = self._refresh_remote_task(str(result["taskId"]))
+            if task is not None:
+                self._emit({"type": "task_update", "task": self.task_json(task)})
+        return result
 
     def cluster_events_json(self, after: int = 0, task_id: str = "") -> list[dict[str, Any]]:
         if self.store is None:
@@ -1772,7 +1836,14 @@ class Scheduler:
         except Exception as exc:
             sys.stderr.write(f"[scheduler] 续接恢复扫描失败: {exc!r}\n")
         try:
-            n = self.store.reconcile(time.time(), tuple(str(r["child_task_id"]) for r in pending))
+            if self.mode == MODE_REMOTE:
+                # A coordinator restart does not mean the remote process stopped.
+                # Preserve queued work and active leases; only recover expired attempts.
+                self.store.reap_cluster_workers()
+                self.store.reap_expired_task_leases()
+                n = 0
+            else:
+                n = self.store.reconcile(time.time(), tuple(str(r["child_task_id"]) for r in pending))
         except Exception as exc:
             sys.stderr.write(f"[scheduler] 会话索引对账失败: {exc!r}\n")
             n = 0
@@ -2127,8 +2198,9 @@ class Scheduler:
             if running:
                 if not force:
                     return "running"
+                if not self.abort(tid):
+                    return "running"
                 task.purge_after_finish = True
-                self._send_to_worker(task, {"type": "abort"})
                 return "pending"
             if queued:
                 # 排队中：踢出队列即刻清除
@@ -2647,7 +2719,8 @@ class Scheduler:
             if not task or task.status not in (RUNNING, STARTING):
                 return False
             cmd = {"type": "follow_up", "message": message}
-            self._send_to_worker(task, cmd)
+            if self._send_to_worker(task, cmd) is not True:
+                return False
         self._append_log(tid, {"kind": "info", "text": f"[follow_up] {message}"}, broadcast=True)
         return True
 
@@ -2658,7 +2731,8 @@ class Scheduler:
             if not task or task.status not in (RUNNING, STARTING):
                 return False
             cmd = {"type": "steer", "message": message}
-            self._send_to_worker(task, cmd)
+            if self._send_to_worker(task, cmd) is not True:
+                return False
         self._append_log(tid, {"kind": "info", "text": f"[steer] {message}"}, broadcast=True)
         return True
 
@@ -2798,7 +2872,13 @@ class Scheduler:
         command: dict[str, Any] = {"type": "compact"}
         if instructions.strip():
             command["customInstructions"] = instructions.strip()[:2000]
-        return self._control_command(tid, command)
+        ok, error = self._control_command(tid, command)
+        if not ok and error:
+            with STATE["lock"]:
+                task = STATE["tasks"].get(tid)
+            if task:
+                self._append_log(task.id, {"kind": "warn", "text": f"[压缩] 未执行：{error}"}, broadcast=True)
+        return ok, error
 
     def clear_queue(self, tid: str) -> tuple[bool, str]:
         return self._control_command(tid, {"type": "clear_queue"})
@@ -2808,8 +2888,16 @@ class Scheduler:
             task = STATE["tasks"].get(tid)
             if not task or task.status not in (RUNNING, STARTING):
                 return False
-            self._send_to_worker(task, {"type": "abort"})
-        return True
+            if task.settled:
+                # A Pi command (for example compaction) may have already aborted
+                # the current turn while final status is still being persisted.
+                return bool(task.abort_requested)
+            if not task.prompt_sent:
+                # No agent side effect has started yet; _run_task checks this under
+                # the same lock before sending prompt to avoid a lost-startup abort.
+                task.cancel_before_prompt = True
+                return True
+            return self._send_to_worker(task, {"type": "abort"}) is True
 
     # ---------------- 队列调度 ----------------
     def _dispatch_loop(self) -> None:
@@ -2869,6 +2957,7 @@ class Scheduler:
                 w["runs"] = w.get("runs", 0) + 1
             w["busy"] = False
             w["task_id"] = None
+            w["proc"] = None
             m = STATE.get("metrics")
             if m:
                 m["queue"]["now"] = STATE["queue"].qsize()
@@ -2970,11 +3059,22 @@ class Scheduler:
         corr = RpcResponseCorrelation(task, lock=STATE["lock"])
         task.rpc_corr = corr
 
-        # 发送 prompt（唯一关联 id；注册先于发送）
-        registered = corr.register("prompt", {"type": "prompt"})
-        req_id = registered["id"]
-        prompt_cmd = {"id": req_id, "type": "prompt", "message": task.effective_prompt or task.prompt}
-        self._raw_send(proc, task, prompt_cmd)
+        # Startup cancellation and prompt dispatch are serialized so an accepted
+        # abort can never be silently dropped before the worker process is ready.
+        with STATE["lock"]:
+            cancelled = task.cancel_before_prompt
+            if not cancelled:
+                registered = corr.register("prompt", {"type": "prompt"})
+                req_id = registered["id"]
+                prompt_cmd = {"id": req_id, "type": "prompt", "message": task.effective_prompt or task.prompt}
+                self._raw_send(proc, task, prompt_cmd)
+                task.prompt_sent = True
+        if cancelled:
+            task.end_reason = "aborted-before-prompt"
+            self._terminate(proc, task)
+            self._close_process_streams(proc)
+            self._finish_task(task, ABORTED, error="任务在启动阶段被中止，未发送 prompt")
+            return
 
         # 等待 agent_settled 或进程退出
         try:
@@ -3000,6 +3100,12 @@ class Scheduler:
 
         proc.poll()
         task.exit_code = proc.returncode
+        # Stop this worker's process before releasing its slot; otherwise a
+        # delayed cleanup can race with the next task assigned to that slot.
+        if wait_ok or proc.returncode is not None:
+            self._terminate(proc, task)
+            task.exit_code = proc.returncode
+            self._close_process_streams(proc)
         if not wait_ok:
             # 进程先挂了但没到 settled；或任务级超时（进程仍存活）
             err_tail = "\n".join(err_records[-8:])
@@ -3011,19 +3117,30 @@ class Scheduler:
                     self._terminate(proc, task)
                 except Exception:
                     pass
+                self._close_process_streams(proc)
                 task.end_reason = "task-timeout"
                 self._finish_task(
                     task, FAILED,
                     error=f"任务超时（>{self.task_timeout_s:.0f}s 未收敛），已强制收尾。stderr 尾部:\n{err_tail}")
                 return
+            self._close_process_streams(proc)
             status = ABORTED if task.status in (STARTING,) and self._stop.is_set() else FAILED
             self._finish_task(task, status, error=f"pi 进程退出（code={proc.returncode}）未收到 agent_settled。stderr 尾部:\n{err_tail}")
         else:
             status, error = self._settled_finish_status(task)
             self._finish_task(task, status, error=error)
 
-        # 关闭 stdin（若还在）——优雅收尾，不强制 kill
-        self._terminate(proc, task)
+    @staticmethod
+    def _close_process_streams(proc: Any) -> None:
+        """Release completed RPC pipes after their process exits."""
+        if proc.poll() is None:
+            return
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
 
     @staticmethod
     def _settled_finish_status(task: Task) -> tuple[str, str]:
@@ -3103,6 +3220,9 @@ class Scheduler:
     def _handle_record(self, task: Task, record: dict[str, Any]) -> None:
         """处理一条 pi 事件记录（reader 线程内调用）。"""
         rtype = record.get("type")
+        with STATE["lock"]:
+            if task.status in (DONE, ABORTED, FAILED):
+                return
         # 命令响应
         if rtype == "response":
             cmd = record.get("command")
@@ -3530,6 +3650,7 @@ class Scheduler:
         with STATE["lock"]:
             task.status = status
             task.finished_at = time.time()
+            task.settled = True  # terminal state wins over late RPC records
             if error:
                 task.error = error
             task.abort_requested = False
@@ -3568,28 +3689,31 @@ class Scheduler:
         self._emit({"type": "task_finished", "task": self.task_json(task)})
 
     def _raw_send(self, proc: Any, task: Task, cmd: dict[str, Any]) -> None:
-        """写一条命令到 pi 的 stdin（协议帧 = JSON + LF）。"""
+        """Write one protocol frame; a broken pipe is an observable failure."""
         data = (json.dumps(cmd, ensure_ascii=False) + "\n").encode("utf-8")
         try:
             proc.stdin.write(data)
             proc.stdin.flush()
-        except (BrokenPipeError, ValueError) as exc:
+        except (BrokenPipeError, OSError, ValueError) as exc:
             self._append_log(task.id, {"kind": "error", "text": f"[调度器] 写 stdin 失败: {exc}"}, broadcast=True)
+            raise
 
-    def _send_to_worker(self, task: Task, cmd: dict[str, Any]) -> None:
-        """按任务找到其 worker 进程发送命令。"""
+    def _send_to_worker(self, task: Task, cmd: dict[str, Any]) -> bool:
+        """Return whether the command was actually written to the worker pipe."""
         with STATE["lock"]:
             if task.worker is None or task.worker >= len(STATE["workers"]):
-                return
+                return False
             proc = STATE["workers"][task.worker].get("proc")
-        if proc is None:
-            return
+        if proc is None or proc.stdin is None:
+            return False
         data = (json.dumps(cmd, ensure_ascii=False) + "\n").encode("utf-8")
         try:
             proc.stdin.write(data)
             proc.stdin.flush()
-        except (BrokenPipeError, ValueError) as exc:
+            return True
+        except (BrokenPipeError, OSError, ValueError) as exc:
             self._append_log(task.id, {"kind": "error", "text": f"[调度器] 发送 {cmd.get('type')} 失败: {exc}"}, broadcast=True)
+            return False
 
     def _terminate(self, proc: Any, task: Task) -> None:
         """优雅收尾：先关 stdin，短等后 SIGTERM，最后 SIGKILL。"""
@@ -3624,7 +3748,7 @@ class Scheduler:
         except Exception:
             pass
         # 关闭会话索引连接（幂等）；此后 store 读写 fail-fast。
-        if self.store is not None:
+        if self.store is not None and not getattr(self.store, "_closed", False):
             try:
                 self.store.checkpoint()
             except Exception as exc:
@@ -4048,6 +4172,13 @@ class HttpHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     # ---------------- 底层 ----------------
+    def handle(self) -> None:
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError):
+            # Browser/SSE disconnects are normal; do not mask protocol or store errors.
+            return
+
     def log_message(self, fmt: str, *args: Any) -> None:
         rendered = fmt % args
         try:
@@ -4278,26 +4409,36 @@ class HttpHandler(BaseHTTPRequestHandler):
                 self._post_task(sch)
             elif path == "/api/cluster/workers/register":
                 body = self._read_json()
+                if body is None:
+                    return
                 worker_id = str(body.get("workerId") or "")
                 caps = body.get("capabilities") if isinstance(body.get("capabilities"), dict) else {}
                 result = sch.register_worker(worker_id, caps)
                 self._send_json({"ok": True, **result}, 200)
             elif path == "/api/cluster/workers/heartbeat":
                 body = self._read_json()
+                if body is None:
+                    return
                 result = sch.heartbeat_worker(str(body.get("workerId") or ""))
                 self._send_json(result, 200 if result.get("ok") else 409)
             elif path == "/api/cluster/tasks/claim":
                 body = self._read_json()
+                if body is None:
+                    return
                 worker_id = str(body.get("workerId") or "")
                 caps = body.get("capabilities") if isinstance(body.get("capabilities"), dict) else {}
                 claim = sch.claim_remote_task(worker_id, caps)
                 self._send_json({"ok": True, "claim": claim}, 200)
             elif path == "/api/cluster/tasks/renew":
                 body = self._read_json()
+                if body is None:
+                    return
                 result = sch.renew_remote_task(str(body.get("workerId") or ""), body)
                 self._send_json(result, 200 if result.get("ok") else 409)
             elif path == "/api/cluster/tasks/complete":
                 body = self._read_json()
+                if body is None:
+                    return
                 result = sch.complete_remote_task(str(body.get("workerId") or ""), body)
                 self._send_json(result, 200 if result.get("ok") else 409)
             elif path == "/api/sessions/prune":
@@ -4445,19 +4586,27 @@ class HttpHandler(BaseHTTPRequestHandler):
 
     def _read_json(self) -> Optional[dict[str, Any]]:
         length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0:
+        if length < 0:
+            self.close_connection = True
+            raise ValueError("negative content length")
+        if length == 0:
             return {}
         if length > HTTP_BODY_MAX_BYTES:
-            # 超限直接 413：不读 body（读入即占内存），也不解析。
+            # Do not reuse a connection carrying unread request bytes.
+            self.close_connection = True
             self._send_json({"ok": False, "error": "payload_too_large",
                              "code": "payload_too_large",
                              "maxBytes": HTTP_BODY_MAX_BYTES}, 413)
             return None
         raw = self.rfile.read(length)
         obj = json.loads(raw.decode("utf-8")) if raw else {}
-        return obj if isinstance(obj, dict) else {}
+        if not isinstance(obj, dict):
+            raise ValueError("JSON body must be an object")
+        return obj
 
     def _serve_sse(self) -> None:
+        # A streaming response ends the connection; do not parse another HTTP request after it.
+        self.close_connection = True
         # 长连接 SSE；集群/远程客户端可用 Last-Event-ID 从 SQLite 事件序号补拉。
         last_event = self.headers.get("Last-Event-ID", "0")
         try:
@@ -4478,25 +4627,31 @@ class HttpHandler(BaseHTTPRequestHandler):
             snapshot = {"type": "snapshot", "tasks": sch.tasks_json(), "mode": STATE.get("mode", MODE_LOCAL)}
             self.wfile.write(("id: %d\nevent: snapshot\ndata: %s\n\n" % (after, json.dumps(snapshot, ensure_ascii=False))).encode("utf-8"))
             self.wfile.flush()
-            for event in sch.cluster_events_json(after=after):
-                after = int(event["seq"])
-                self.wfile.write(("id: %d\nevent: cluster_event\ndata: %s\n\n" %
-                                  (after, json.dumps(event, ensure_ascii=False))).encode("utf-8"))
-            self.wfile.flush()
             keepalive = 0
-            while True:
+            while not sch._stop.is_set():
+                # Drain every durable page, including events committed after connection.
+                # SQLite is authoritative; queue wakeups are only a latency optimization.
+                while True:
+                    events = sch.cluster_events_json(after=after)
+                    for event in events:
+                        after = int(event["seq"])
+                        self.wfile.write(("id: %d\nevent: cluster_event\ndata: %s\n\n" %
+                                          (after, json.dumps(event, ensure_ascii=False))).encode("utf-8"))
+                    if len(events) < 500:
+                        break
+                self.wfile.flush()
                 try:
-                    msg = q.get(timeout=15.0)
+                    msg = q.get(timeout=1.0)
                     self.wfile.write(("data: %s\n\n" % msg).encode("utf-8"))
                     self.wfile.flush()
                     keepalive = 0
                 except queue.Empty:
                     keepalive += 1
-                    if keepalive > 4:  # 60s 无活动，主动断开，浏览器自动重连
+                    if keepalive > 60:
                         break
-                    # 心跳注释行（保连接）
-                    self.wfile.write(b": ping\n\n")
-                    self.wfile.flush()
+                    if keepalive % 15 == 0:
+                        self.wfile.write(b": ping\n\n")
+                        self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass
         finally:
@@ -4551,12 +4706,9 @@ def run() -> None:
     args = ap.parse_args()
 
     if args.mode == MODE_WORKER:
-        if not args.worker_id or not re.match(CLUSTER_WORKER_ID_RE, args.worker_id):
-            sys.stderr.write("错误: worker 模式必须提供合法 --worker-id。\n")
-            sys.exit(1)
-        if not args.control_url.startswith(("http://", "https://")):
-            sys.stderr.write("错误: worker 模式必须提供 --control-url http(s) 地址。\n")
-            sys.exit(1)
+        # Transport helpers exist, but CLI Pi execution/abort/artifact bridging is not wired yet.
+        # Refuse explicitly rather than silently starting an idle server advertised as a worker.
+        ap.error("worker_execution_not_implemented: worker CLI 尚未接入 Pi 执行循环，请勿用于多机部署")
     # Pi 路径：remote 控制平面不需要本机 Pi；local/worker 才需要。
     pi_path = args.pi
     if args.mode in (MODE_LOCAL, MODE_WORKER):
@@ -4577,7 +4729,7 @@ def run() -> None:
     state_dir = args.state_dir or os.environ.get(
         "PI_WEB_STATE", str(Path.home() / ".local" / "state" / "pi-web-ext"))
     workdir = args.workdir or str(Path.cwd())
-    workers = max(1, args.workers)
+    workers = max(1, args.workers) if args.mode == MODE_LOCAL else 0
 
     try:
         validate_bind_security(args.host, args.token)
@@ -4585,19 +4737,14 @@ def run() -> None:
         sys.stderr.write(f"错误: {exc}\n")
         sys.exit(1)
 
-    sch = Scheduler(pi_path, state_dir, workers, workdir, token=args.token,
+    sch = Scheduler(pi_path, state_dir, workers if args.mode == MODE_LOCAL else 0, workdir, token=args.token,
                     allow_no_isolation=args.allow_no_isolation,
                     allow_net_host=args.allow_net_host,
-                    task_timeout_s=args.task_timeout_seconds)
+                    task_timeout_s=args.task_timeout_seconds, mode=args.mode)
     STATE["mode"] = args.mode
     STATE["role"] = "worker" if args.mode == MODE_WORKER else "control"
     STATE["worker_id"] = args.worker_id
     STATE["control_url"] = args.control_url
-    if args.mode == MODE_WORKER:
-        # Worker protocol is exposed first; the local Pi execution loop is the next
-        # increment. Keeping mode explicit prevents a remote control plane from
-        # accidentally launching agents on the coordinator host.
-        sys.stderr.write("[scheduler] worker 模式已注册协议；请通过 /api/cluster/* 连接控制平面\n")
     STATE["host"] = args.host
     STATE["canonical_host"] = args.canonical_host
     STATE["scheduler"] = sch
