@@ -415,7 +415,8 @@ class BridgeGateTests(unittest.TestCase):
                 spawn = [e for e in events if e["kind"] == "spawn_mapping"]
                 self.assertEqual(constraint[-1]["payload"]["status"], "N/A")
                 self.assertEqual(spawn[-1]["payload"], {
-                    "used": False, "status": "N/A", "reason": "本调度器未使用 pi-spawn 子代理"})
+                    "used": False, "status": "N/A", "applicable": False,
+                    "reason": "本调度器未使用 pi-spawn 子代理"})
                 summary = scheduler.bridge_evidence_summary(events)
                 self.assertTrue(summary["checklist"]["constraint_survival_report"])
                 self.assertTrue(summary["checklist"]["spawn_mapping_or_na"])
@@ -513,12 +514,16 @@ class BridgeGateTests(unittest.TestCase):
                 store.close()
 
     def test_evidence_summary_checklist_and_dropped_visibility(self) -> None:
+        # 新契约：真实事件必须带顶层 status="ok"；合法 N/A 必须显式 applicable=False
+        # 且给出原因，空 N/A 不得冒充通过（夹具对齐 _bridge_evidence 真实落库形态）。
         events = [
-            {"kind": "entry_index_consistency", "payload": {"matched": True}},
-            {"kind": "fork_prefix_check", "payload": {"matched": True, "beforeCompaction": True}},
-            {"kind": "constraint_survival", "payload": {"total": 2, "survivalRate": 1.0}},
-            {"kind": "trigger_classified", "payload": {"triggerType": "user_manual"}},
-            {"kind": "spawn_mapping", "payload": {"used": False, "status": "N/A"}},
+            {"kind": "entry_index_consistency", "status": "ok", "payload": {"matched": True}},
+            {"kind": "fork_prefix_check", "status": "ok", "payload": {"matched": True, "beforeCompaction": True}},
+            {"kind": "constraint_survival", "status": "ok", "payload": {"total": 2, "survivalRate": 1.0}},
+            {"kind": "trigger_classified", "status": "ok", "payload": {"triggerType": "user_manual"}},
+            {"kind": "spawn_mapping", "status": "ok", "payload": {"used": False, "status": "N/A",
+                                                                  "applicable": False,
+                                                                  "reason": "本调度器未使用 pi-spawn 子代理"}},
         ]
         summary = scheduler.bridge_evidence_summary(events)
         self.assertTrue(all(summary["checklist"].values()))
