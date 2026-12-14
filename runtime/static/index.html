@@ -203,6 +203,7 @@
   .reply-message:last-child { border-bottom: 0; }
   .reply-message-label { display: block; margin-bottom: 3px; color: var(--dim); font-size: 10px; font-variant-numeric: tabular-nums; }
   .reply-message.pending { color: var(--dim); font-style: italic; }
+  .bridge-event.bad-outcome > summary { color: var(--err); font-weight: 600; }
   .detail-conversation { padding: 0 0 8px; }
   /* ---- GenUI 动态界面 ---- */
   .task-context-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(220px,1fr)); gap: 10px 12px; margin: 10px 0 4px; }
@@ -886,11 +887,74 @@ function renderBridgeEvidence(id, body) {
   }
   var summary = data.summary || {};
   var checklist = summary.checklist || {};
+  var events = data.events || [];
+  var conflicts = summary.conflicts || [];
+  // D3 fail-closed：失败状态既可能写在事件顶层，也可能只写在 payload 内；两处都要检查。
+  var BAD_OUTCOMES = ["error", "blocked", "timeout", "deferred", "failed", "pending", "unknown"];
+  var CHECK_KINDS = ["entry_index_consistency", "fork_prefix_check", "constraint_survival",
+    "trigger_classified", "spawn_mapping"];
+  function badOutcomeOf(ev) {
+    if (!ev) return "";
+    var top = ev.status;
+    var payload = ev.payload && typeof ev.payload === "object" ? ev.payload : {};
+    var payloadStatus = payload.status;
+    var states = [top, payloadStatus];
+    for (var i = 0; i < states.length; i++) {
+      if (BAD_OUTCOMES.indexOf(states[i]) >= 0) return states[i];
+    }
+    // 顶层未知状态或顶层 ok + payload 未知状态时也按坏语义处理，保证 UI 与后端摘要一致。
+    if (top !== "ok" && top !== "N/A" && top !== "not_applicable" && BAD_OUTCOMES.indexOf(top) < 0) return String(top || "invalid");
+    if (top === "ok" && payloadStatus && payloadStatus !== "ok" && BAD_OUTCOMES.indexOf(payloadStatus) < 0 &&
+        payloadStatus !== "N/A" && payloadStatus !== "not_applicable") return String(payloadStatus);
+    return "";
+  }
+  function identityOf(ev) {
+    var action = typeof ev.action === "string" ? ev.action.trim() : "";
+    var reqId = typeof ev.reqId === "string" ? ev.reqId.trim() : "";
+    return (action && reqId) ? action + "\u0000" + reqId : "";
+  }
+  // 按完整 (kind, action, reqId) 链取终态：同身份失败后的成功是重试成功，不再被历史 error 一票否决；
+  // 不同身份的成功与失败、未知状态仍保持 fail-closed。
+  var unresolvedBad = [];
+  var resolvedBad = new Set();
+  var chains = {};
+  events.forEach(function (ev) {
+    if (!ev || CHECK_KINDS.indexOf(ev.kind) < 0) return;
+    var id = identityOf(ev);
+    var key = id ? (ev.kind + "\u0000" + id) : null;
+    if (!key) {
+      // 缺身份的坏事件无法归并为重试链，始终按失败处理。
+      if (badOutcomeOf(ev)) unresolvedBad.push(ev);
+      return;
+    }
+    if (!chains[key]) chains[key] = [];
+    chains[key].push(ev);
+  });
+  Object.keys(chains).forEach(function (key) {
+    var chain = chains[key];
+    var last = chain[chain.length - 1];
+    if (badOutcomeOf(last)) {
+      unresolvedBad.push(last);
+    } else {
+      // 终态成功后，同链历史坏事件已解决，不再标红。
+      chain.forEach(function (ev) { if (badOutcomeOf(ev)) resolvedBad.add(ev); });
+    }
+  });
+  var badOutcomeSet = new Set(unresolvedBad);
+  var badOutcomes = Array.from(badOutcomeSet);
+  // 后端 summary.outcome 是权威语义：无冲突且无未解决失败时才能显示功能通过。
+  var functionalPass = !!summary.allMet && summary.outcome === "ok" &&
+    conflicts.length === 0 && badOutcomes.length === 0;
+  var evidenceComplete = events.length > 0;
   if (title) {
     var passed = Object.keys(checklist).filter(function (key) { return !!checklist[key]; }).length;
     var total = Object.keys(checklist).length;
-    title.textContent = "Pi Web Bridge 证据 · " + (summary.allMet ? "通过" : "需复核") +
-      " · 检查项 " + passed + "/" + total + " · 事件 " + (data.events || []).length;
+    var failureLabel = summary.outcome === "conflict" ? "冲突" :
+      (summary.outcome === "failed" ? "失败" : "失败语义 " + badOutcomes.length);
+    title.textContent = "Pi Web Bridge 证据 · " + (evidenceComplete ? "采集完整" : "采集不足") +
+      (functionalPass ? " · 功能通过" : " · 功能未通过") +
+      " · 检查项 " + passed + "/" + total + " · 事件 " + events.length +
+      (functionalPass ? "" : " · " + failureLabel);
   }
   body.innerHTML = "";
   var table = document.createElement("div");
@@ -901,10 +965,10 @@ function renderBridgeEvidence(id, body) {
     table.appendChild(row);
   });
   body.appendChild(table);
-  (data.events || []).slice(-30).forEach(function (ev) {
+  events.slice(-30).forEach(function (ev) {
     var label = ev.kind + " · " + (ev.status || "");
     var details = document.createElement("details");
-    details.className = "bridge-event";
+    details.className = "bridge-event" + ((badOutcomeOf(ev) && !resolvedBad.has(ev)) ? " bad-outcome" : "");
     var summary = el("summary", "", label);
     details.appendChild(summary);
     details.appendChild(el("pre", "", evidenceText(ev.payload)));
@@ -1106,13 +1170,18 @@ function mergeSnapshot(list) {
 var tombstone = {};   // 最近删除的会话 id → 时间戳；防 task_deleted 后迟到的 SSE/快照幽灵复活
 function upsertTask(t) {
   if (tombstone[t.id]) return;   // 已删除会话的迟到 upsert 不复活
+  var prevArchived = tasks[t.id] ? !!tasks[t.id].archived : null;
+  var archivedChanged = prevArchived !== null && prevArchived !== !!t.archived;
   tasks[t.id] = t;
   if (!logs[t.id]) logs[t.id] = { log: [], head: 0, keys: {} };
   // 路由感知分发：详情开着且更新对象即当前会话 → 轻量补丁（保 fuInput 半条指令、日志 scrollTop、子标签）；
-  // 否则重建（隐藏的）摘要卡。日志增量仍由 appendLog → renderExpandedLogNow 驱动，与补丁互不竞争。
+  // 归档/恢复改变列表可见集合时必须同步重绘隐藏列表，否则停留在详情时计数和卡片会滞后。
+  // 日志增量仍由 appendLog → renderExpandedLogNow 驱动，与补丁互不竞争。
   var r = parseRoute();
-  if (r.name === "session" && expandedId === t.id) patchDetailStatus(t.id);
-  else renderList();
+  if (r.name === "session" && expandedId === t.id) {
+    patchDetailStatus(t.id);
+    if (archivedChanged) renderList();
+  } else renderList();
   renderStats();
 }
 function removeStale(ids) {
@@ -1231,24 +1300,44 @@ function buildAbortBtn(id, t) {
   return b;
 }
 /* ⋯ 菜单 5 项 + 二段确认删除（卡片与详情视图共享，buildTaskMenu 返回已含 role=menu 的容器） */
+/* 归档/恢复菜单就地同步：只更新文案、title、disabled 与 data-op，不重建菜单 DOM。 */
+function syncArchiveMenu(id) {
+  var t = tasks[id];
+  if (!t) return;
+  var menu = document.querySelector('#viewDetail .op-wrap .menu[role="menu"]');
+  if (!menu) return;
+  var arcItem = menu.querySelector('button[role="menuitem"][data-op="archive-toggle"]');
+  if (!arcItem) return;
+  var archived = !!t.archived;
+  var live = t.status === "running" || t.status === "starting";
+  arcItem.textContent = archived ? "恢复到活跃" : "归档";
+  arcItem.title = archived ? "移回活跃列表" : "收进「已归档」视图（只改标记，不删数据）";
+  arcItem.disabled = !archived && live;
+  arcItem.dataset.archived = archived ? "1" : "0";
+}
 function buildTaskMenu(id, t) {
   t = t || {};
   var menu = el("div", "menu");
   menu.setAttribute("role", "menu");
   var live = t.status === "running" || t.status === "starting";
-  var arcItem = el("button", "", t.archived ? "恢复到活跃" : "归档");
+  // 菜单对象可能随 SSE 快照变旧；每次读取 tasks[id] 的当前归档态，避免归档后仍发 archive。
+  function currentArchived() { return !!(tasks[id] && tasks[id].archived); }
+  var arcItem = el("button", "", currentArchived() ? "恢复到活跃" : "归档");
   arcItem.setAttribute("role", "menuitem");
-  arcItem.title = t.archived ? "移回活跃列表" : "收进「已归档」视图（只改标记，不删数据）";
-  arcItem.disabled = !t.archived && live;
+  arcItem.dataset.op = "archive-toggle";
+  arcItem.dataset.archived = currentArchived() ? "1" : "0";
+  arcItem.title = currentArchived() ? "移回活跃列表" : "收进「已归档」视图（只改标记，不删数据）";
+  arcItem.disabled = !currentArchived() && live;
   arcItem.onclick = function () {
-    sessionOp(id, t.archived ? "restore" : "archive", {}, t.archived ? "已恢复" : "已归档");
+    var wasArchived = currentArchived();
+    sessionOp(id, wasArchived ? "restore" : "archive", {}, wasArchived ? "已恢复" : "已归档");
     closeMenu();
   };
   var pinItem = el("button", "", t.pinned ? "取消置顶" : "置顶");
   pinItem.setAttribute("role", "menuitem");
   pinItem.title = "置顶会话（置顶会话不受 30 天自动清理影响）";
   pinItem.onclick = function () {
-    sessionOp(id, "pin", { pinned: !t.pinned }, t.pinned ? "已取消置顶" : "已置顶");
+    sessionOp(id, "pin", { pinned: !tasks[id] || !tasks[id].pinned }, tasks[id] && tasks[id].pinned ? "已取消置顶" : "已置顶");
     closeMenu();
   };
   var renItem = el("button", "", "重命名");
@@ -1606,7 +1695,8 @@ function appendReplyConversation(parent, id) {
   renderReplyConversation(id);
 }
 function renderReplyConversation(id) {
-  var box = $("reply-conversation-" + id);
+  var conversationBox = $("conversation-" + id);
+  var box = conversationBox ? conversationBox.querySelector("#reply-conversation-" + id) : null;
   if (!box) return;
   var messages = box.querySelector(".reply-conversation-messages");
   if (!messages) return;
@@ -1867,8 +1957,6 @@ function renderDetail(id) {
   if (t.authorizationNote) vd.appendChild(el("div", "evidence-box", "授权说明：" + t.authorizationNote));
   if (t.evidence) vd.appendChild(el("div", "evidence-box", "证据：" + t.evidence));
   appendBridgeEvidence(vd, id);
-  appendReplyConversation(vd, id);
-  appendResumeConversation(vd, id);
   // —— 操作行：插入（运行中）/追加（运行中）/基于此会话继续（历史终态） ——
   vd.appendChild(buildFollowUpRow(id, t));
   // —— 子标签：对话 | 日志 | 时间线（默认对话；三个逻辑互不从属：对话看结果，日志看过程，时间线看性能） ——
@@ -1965,6 +2053,8 @@ function patchDetailStatus(id) {
   var archChip = metaEl ? metaEl.querySelector(".chip.arch") : null;
   if (t.archived && !archChip && metaEl) metaEl.appendChild(el("span", "chip arch", "已归档"));
   else if (!t.archived && archChip) archChip.remove();
+  // 菜单是 renderDetail 时建的闭包，归档态变化后必须就地同步，否则菜单会继续发旧动作。
+  syncArchiveMenu(id);
   // —— 中止钮：仅 live 可见（与 renderDetail 的 if (live) 同语义；done/aborted/failed 就地移除） ——
   var abort = vd.querySelector(".abort-btn");
   if (live) {

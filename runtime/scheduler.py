@@ -765,44 +765,196 @@ def check_constraint_survival(constraints: list[str], context: str, location: st
 
 
 def bridge_evidence_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
-    """模块 E 证据清单：按真实事件勾选，缺一项即不通过。
+    """模块 E 证据清单：只把真实成功或有充分理由的 N/A 计为通过。
 
-    constraint_dropped 发生时，只要事件已持久化/广播，可见性就为 true；
-    不能用“没有 dropped”冒充可见性通过。约束和 spawn 事件还必须带有效结果
-    或明确的 N/A 状态，不能靠同名空事件伪造通过。
+    error/blocked/timeout/deferred 是“已采集到失败/未决证据”，不是功能通过；
+    同 kind 的空 payload、缺 outcome、缺 N/A 适用性与原因一律不得冒充通过。
     """
-    kinds = {event.get("kind") for event in events if isinstance(event, dict)}
-    dropped = [event for event in events if event.get("kind") == "constraint_dropped"]
+    dropped = [event for event in events if isinstance(event, dict) and event.get("kind") == "constraint_dropped"]
 
-    def valid(kind: str) -> bool:
-        for event in events:
-            if not isinstance(event, dict) or event.get("kind") != kind:
-                continue
-            payload = event.get("payload")
-            if not isinstance(payload, dict):
-                continue
-            if payload.get("status") in ("N/A", "deferred"):
-                return True
-            if kind == "constraint_survival":
-                if (isinstance(payload.get("total"), int)
-                        and isinstance(payload.get("survivalRate"), (int, float))):
-                    return True
-            elif kind == "spawn_mapping" and isinstance(payload.get("used"), bool):
-                return True
+    def is_na(payload: dict[str, Any]) -> bool:
+        """合法 N/A：明确不适用、给出原因，且不是 failures 字段被误用。"""
+        if payload.get("status") not in ("N/A", "not_applicable"):
+            return False
+        if payload.get("applicable") is not False:
+            return False
+        reason = payload.get("reason")
+        return isinstance(reason, str) and bool(reason.strip())
+
+    def event_ok(event: Any, kind: str) -> bool:
+        if not isinstance(event, dict) or event.get("kind") != kind:
+            return False
+        # 顶层 outcome 必须存在且为 ok；payload 里也不能藏失败语义。
+        if event.get("status") != "ok":
+            return False
+        payload = event.get("payload")
+        if not isinstance(payload, dict) or not payload:
+            return False
+        payload_status = str(payload.get("status") or event.get("status") or "ok")
+        if payload_status in ("error", "blocked", "timeout", "deferred", "failed", "pending", "unknown"):
+            return False
+        if is_na(payload):
+            # N/A 只能出现在明确可不适用的检查项；entry/prefix/trigger 必须有真实结果。
+            return kind in ("constraint_survival", "spawn_mapping")
+        if kind == "entry_index_consistency":
+            # 真实采集事件形态：count>0、cursor/leafId、ok=true；matched 仅用于旧夹具。
+            return ((payload.get("ok") is True and isinstance(payload.get("count"), int)
+                     and payload["count"] > 0 and bool(payload.get("cursor")))
+                    or (payload.get("matched") is True and not payload.get("decodeError")))
+        if kind == "fork_prefix_check":
+            return (payload.get("ok") is True and payload.get("literalParentIdRequirement") != "not_met"
+                    and not payload.get("status") == "blocked") or (
+                        payload.get("matched") is True and bool(payload.get("beforeCompaction")))
+        if kind == "trigger_classified":
+            # deferred/unknown 表示采集成功但分类未决，不能判功能通过。
+            trigger = payload.get("triggerType")
+            return trigger not in (None, "", "unknown", "deferred", "pending")
+        if kind == "constraint_survival":
+            return (isinstance(payload.get("total"), int)
+                    and isinstance(payload.get("survivalRate"), (int, float)))
+        if kind == "spawn_mapping":
+            return isinstance(payload.get("used"), bool)
         return False
 
-    constraint_ok = valid("constraint_survival")
-    spawn_ok = valid("spawn_mapping")
-    checklist = {
-        "session_entry_consistency_log": "entry_index_consistency" in kinds,
-        "compaction_prefix_check": "fork_prefix_check" in kinds,
-        "constraint_survival_report": constraint_ok,
-        "constraint_dropped_visible": constraint_ok or bool(dropped),
-        "trigger_classification_log": "trigger_classified" in kinds,
-        "spawn_mapping_or_na": spawn_ok,
+    def identity(event: dict[str, Any]) -> tuple[str, str]:
+        """D3：只有 action 与 reqId 同时明确时，事件才可归入同一请求链。"""
+        action = event.get("action")
+        req_id = event.get("reqId", event.get("req_id"))
+        if not isinstance(action, str) or not action.strip():
+            return ("", "")
+        if not isinstance(req_id, str) or not req_id.strip():
+            return ("", "")
+        return (action, req_id)
+
+    def conflict_detail(kind: str, event: dict[str, Any], reason: str) -> dict[str, Any]:
+        action, req_id = identity(event)
+        return {"check": CHECK_LABELS.get(kind, kind), "kind": kind,
+                "status": event.get("status"), "action": action, "reqId": req_id,
+                "reason": reason}
+
+    # 检查项 kind → checklist 字段；只聚合这五类功能检查，不把 dropped 事件当检查成功。
+    CHECK_LABELS = {
+        "entry_index_consistency": "session_entry_consistency_log",
+        "fork_prefix_check": "compaction_prefix_check",
+        "constraint_survival": "constraint_survival_report",
+        "trigger_classified": "trigger_classification_log",
+        "spawn_mapping": "spawn_mapping_or_na",
     }
-    return {"checklist": checklist, "allMet": all(checklist.values()),
-            "constraint_dropped_count": len(dropped), "events": events}
+    BAD_STATUSES = ("error", "blocked", "timeout", "deferred", "failed", "pending",
+                    "unknown")
+    # D3 收严：顶层 ok 之外一律不接受；payload 内也不能藏失败状态。
+    PAYLOAD_BAD_STATUSES = BAD_STATUSES
+    VALID_KINDS = tuple(CHECK_LABELS)
+    conflicts: list[dict[str, Any]] = []
+    kind_states: dict[str, str] = {}
+
+    def event_status(event: dict[str, Any]) -> tuple[str, str]:
+        """返回 (状态, 来源)；payload 与顶层不一致时按不一致处理。"""
+        top = event.get("status")
+        payload = event.get("payload")
+        payload_status = (payload.get("status") if isinstance(payload, dict) else None)
+        if top == "ok" and payload_status is None:
+            return "ok", "top"
+        if top == "ok" and payload_status == "ok":
+            return "ok", "payload"
+        if top in BAD_STATUSES or payload_status in PAYLOAD_BAD_STATUSES:
+            if top in BAD_STATUSES and payload_status in PAYLOAD_BAD_STATUSES and top != payload_status:
+                return "inconsistent", "top/payload"
+            return (top if top in BAD_STATUSES else str(payload_status)), "top/payload"
+        if is_na(payload):
+            return "na", "payload"
+        # 未知顶层状态、未知 payload 状态、缺状态或状态类型异常一律 fail-closed。
+        return "invalid", "top/payload"
+
+    # D3：按 kind 与完整请求身份聚合。先解析每个请求链的终态，再判断不同链之间是否冲突；
+    # 不用 any() 让成功吞掉失败，也不让同一重试链的历史失败一票否决最终成功。
+    for kind in VALID_KINDS:
+        relevant = [event for event in events
+                    if isinstance(event, dict) and event.get("kind") == kind]
+        chains: dict[tuple[str, str], dict[str, Any]] = {}
+        anonymous: list[dict[str, Any]] = []
+        status_conflicts: list[dict[str, Any]] = []
+        for event in relevant:
+            key = identity(event)
+            # 先判完整成功（含合法 N/A），其余事件按状态归类，未知/不一致不静默丢弃。
+            if event_ok(event, kind):
+                classification = "success"
+            else:
+                classification, _ = event_status(event)
+            if key == ("", ""):
+                anonymous.append({"event": event, "class": classification})
+                continue
+            chain = chains.setdefault(key, {"terminal": None, "problems": []})
+            if classification == "success":
+                chain["terminal"] = "success"
+            elif classification == "na":
+                # 合法 N/A 只能单独成立，不能让同身份后续失败被历史 N/A 覆盖。
+                if chain["terminal"] is None:
+                    chain["terminal"] = "na"
+            else:
+                # 未知、不一致、顶层 ok 但 payload 坏状态、实质条件未满足均不静默通过。
+                chain["terminal"] = "failure"
+                chain["problems"].append((event, classification))
+
+        successes = [chain for chain in chains.values() if chain["terminal"] == "success"]
+        failures = [chain for chain in chains.values()
+                    if chain["terminal"] in ("failure", "unresolved", "na")]
+        unresolved: list[tuple[dict[str, Any], str]] = []
+        for chain in failures:
+            unresolved.extend(chain["problems"])
+        unresolved.extend((item["event"], item["class"]) for item in anonymous
+                          if item["class"] not in ("success", "na"))
+
+        failure_statuses = {cls for _, cls in unresolved}
+        if len(failure_statuses) > 1:
+            status_conflicts.extend(event for event, _ in unresolved)
+
+        anonymous_ok = [item["event"] for item in anonymous if item["class"] == "success"]
+        bad_events = [event for event, _ in unresolved]
+        if anonymous_ok and unresolved:
+            state = "conflict"
+            for event in bad_events:
+                conflicts.append(conflict_detail(
+                    kind, event, "缺身份的成功与失败无法归并为同一重试链"))
+        elif successes and unresolved:
+            state = "conflict"
+            for event in bad_events:
+                conflicts.append(conflict_detail(
+                    kind, event, "不同请求身份的成功与失败并存"))
+        elif unresolved:
+            state = "conflict" if status_conflicts else "failed"
+            for event in bad_events:
+                reason = ("多个失败状态并存，不能互相覆盖" if event in status_conflicts
+                          else "未解决的检查失败")
+                conflicts.append(conflict_detail(kind, event, reason))
+        elif successes or anonymous_ok:
+            state = "ok"
+        else:
+            state = "missing"
+        kind_states[kind] = state
+
+    failed_checks = [state for state in kind_states.values()
+                     if state in ("conflict", "failed", "missing")]
+    if "conflict" in failed_checks:
+        outcome = "conflict"
+    elif failed_checks:
+        outcome = "failed"
+    else:
+        outcome = "ok"
+
+    checklist = {
+        "session_entry_consistency_log": kind_states["entry_index_consistency"] == "ok",
+        "compaction_prefix_check": kind_states["fork_prefix_check"] == "ok",
+        "constraint_survival_report": kind_states["constraint_survival"] == "ok",
+        "constraint_dropped_visible": (kind_states["constraint_survival"] == "ok"
+                                       or bool(dropped)),
+        "trigger_classification_log": kind_states["trigger_classified"] == "ok",
+        "spawn_mapping_or_na": kind_states["spawn_mapping"] == "ok",
+    }
+    all_met = all(checklist.values()) and outcome == "ok"
+    return {"checklist": checklist, "allMet": all_met, "outcome": outcome,
+            "conflicts": conflicts, "constraint_dropped_count": len(dropped),
+            "events": events}
 
 
 def _valid_session_id(tid: str) -> bool:
@@ -3920,12 +4072,14 @@ class Scheduler:
                                   since=since)
         index["sessionId"] = task.session_id
         self._bridge_index_update(task, index)
+        # D3：完整身份必须同时包含 action 与 reqId；缺一不可，不能靠同 kind 成功猜测重试链。
         self._bridge_evidence(
             "entry_index_consistency",
             {"source": "rpc:get_entries", "ok": ok, "count": len(entries),
              "cursor": index.get("cursor"), "leafId": index.get("leafId"),
              "errors": index.get("errors", [])[:10]},
-            task=task, req_id=req_id, status="ok" if ok and not index.get("errors") else "error")
+            task=task, action="rpc:get_entries", req_id=req_id,
+            status="ok" if ok and not index.get("errors") else "error")
 
         # JSONL 只读交叉校验：不作为第二事实源；路径限定在任务 session_dir 或续接源目录。
         session_file = (task.bridge_index or {}).get("sessionFile") or ""
@@ -3959,11 +4113,11 @@ class Scheduler:
         # 明确记录 N/A，避免证据摘要因缺少事件而永久失败，也不伪造检查已执行。
         self._bridge_evidence(
             "constraint_survival",
-            {"status": "N/A", "reason": "本任务未提供可核验的 handoff 约束列表"},
+            {"status": "N/A", "applicable": False, "reason": "本任务未提供可核验的 handoff 约束列表"},
             task=task, status="ok")
         self._bridge_evidence(
             "spawn_mapping",
-            {"used": False, "status": "N/A", "reason": "本调度器未使用 pi-spawn 子代理"},
+            {"used": False, "status": "N/A", "applicable": False, "reason": "本调度器未使用 pi-spawn 子代理"},
             task=task, status="ok")
 
         # 触发分类日志：只记录可核验来源；未知不伪造为 task_progress。

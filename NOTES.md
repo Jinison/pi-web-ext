@@ -14,7 +14,7 @@
                                               └─ 每任务独立 --session-dir + 独立 cwd
 ```
 
-- 调度器 `scheduler.py`：约 880 行，Python 3.12 标准库（`subprocess`/`http.server`/`threading`/`queue`），零第三方依赖。
+- 调度器 `scheduler.py`：Python 3.12 标准库（`subprocess`/`http.server`/`threading`/`queue`），零第三方依赖。
 - 前端 `static/index.html`：单文件暗色主题仪表盘，无构建、无外链；EventSource 吃 SSE 命名事件（snapshot/task_created/task_update/task_finished/task_log）+ 通用 onmessage 兜底 + 快照全量对账 + 断线自动重连；日志 DOM 增量渲染并设 1200 行上限防内存膨胀。
 
 ## RPC 协议对齐（全部依据官方文档，非推测）
@@ -70,7 +70,7 @@ curl -s -X POST http://127.0.0.1:8199/api/tasks -H 'Content-Type: application/js
 
 ## 载荷清单
 
-- 打包时 `runtime/PAYLOAD_SHA256SUMS` 已随包结算（scheduler.py + static/index.html，共 2 个文件），路径相对 `runtime/`：
+- `runtime/PAYLOAD_SHA256SUMS` 随包提供完整载荷校验清单，路径相对 `runtime/`；条目以清单为准，`web-ext/install.sh` 安装前校验整个清单：
   ```bash
   cd runtime && shasum -a 256 -c PAYLOAD_SHA256SUMS   # 或 sha256sum -c（目标机）
   ```
@@ -143,7 +143,7 @@ curl -s -X POST http://127.0.0.1:8199/api/tasks -H 'Content-Type: application/js
 
 - `static/index.html` 全面改版：KPI strip、会话卡（左状态条/chevron/⋯ 菜单/运行中止止按钮）、卡底 6px 活动条（运行中 60s 脉冲 / 结束后全任务缩略条）、Trace 瀑布重写（ruler/grid/legend/父子折叠/Fit/TTFT）、日志三段式（时间列/类型徽标/工具载荷 details 折叠 + 搜索高亮 + 跟随开关 + 1200 行上限）、metrics 重设计（worker 分段块/30 分钟吞吐柱/耗时直方图/工具 Top5 比例条）、三态主题（跟随系统/亮/暗，页头按钮循环，localStorage 持久化，日志区恒终端深色）。
 - 术语：界面全部用「词元」（不写「令牌」）；协议字段名 `tokens`/`totalTokens` 未动。
-- `scheduler.py` 零改动（hash 不变）；本轮只动 `static/index.html` 与两份文档。
+- 历史快照（2026-11-21）：该轮未改动 `scheduler.py`（hash 不变）；本轮只动 `static/index.html` 与两份文档。
 - 幽灵复活防线：`task_deleted` 后迟到的 `upsert`/`log`/`span` 帧被 tombstone 丢弃；Esc 统一收起菜单/改名/展开体。
 - 键盘可达：卡片头/活动条/trace 父行均为 role=button + Enter/Space；tab 带 aria-selected；搜索与改名输入带 aria-label。
 - 打包：`runtime/__pycache__` 不入包；两级 SHA256（包根 6 件套 + runtime 2 件）重算并已两级校验通过。
@@ -159,9 +159,9 @@ curl -s -X POST http://127.0.0.1:8199/api/tasks -H 'Content-Type: application/js
 - **SSE 回调守卫**：`appendLog`/`upsertSpan` 对 `tombstone[tid]` 丢弃幽灵帧；`es.onmessage` 兜底按 `p.type` 分发。
 - 键盘可达：详情卡片头/back-btn/tab 均 role+tabindex 或原生 button；tab 带 aria-selected；搜索与改名输入带 name+标签（本次补 `log_search` 消除 DevTools issue）。
 - 术语：界面统一「词元」，`tokens`/`totalTokens` 协议字段未动。
-- `scheduler.py` 零改动（hash fd43c0d0…826 不变）；本轮只动 `static/index.html` 与 NOTES.md。
+- 历史快照（2026-11-22）：该轮未改动 `scheduler.py`（hash fd43c0d0…826 不变）；本轮只动 `static/index.html` 与 NOTES.md。
 - 打包：`runtime/__pycache__` 不入包；两级 SHA256 重算并校验通过；tarball 顶层前缀 `pi-web-ext-v1.5.2-kylin-aarch64/`，包根 SHA256SUMS 不含自身；index.html sha256 `9d17e633…fa08`。
-- **aarch64 真机冒烟仍待目标机执行**（边界原样强调，见上「部署后需在目标机验证」节）；本机 macOS + 协议桩全量验收探针 38/38 + 双槽 8/8 通过，不视为生产验收。
+- **aarch64 真机冒烟仍待目标机执行**（边界原样强调，见上「部署后需在目标机验证」节）；历史记录（2026-11-22）：当时本机 macOS + 协议桩全量验收探针 38/38 + 双槽 8/8 通过，不视为生产验收。
 
 ## 2026-12-07 网页 Pi 接入工程纪律
 - 后端：`Task.prompt` 保留去首尾空白后的用户输入，新增 `effective_prompt` 发送给 Pi；`work_mode / authorization / verification / evidence / authorization_note` 持久化，旧 `state.db` 经 `PRAGMA table_info` + `ALTER TABLE` 自动迁移。
@@ -172,15 +172,15 @@ curl -s -X POST http://127.0.0.1:8199/api/tasks -H 'Content-Type: application/js
 
 ## 2026-11-23 终审修复（F1/F2，发版前置）
 
-全新上下文最高能力 subagent 终审回执：无 Critical；2 项 Important + 3 项 Minor。按执行纪律 Important 进一轮修复（TDD：每项先复现探针看红 → 修绿 → 全套件绿），Minor 记账本待办。
+全新上下文最高能力 subagent 终审回执：无 Critical；2 项 Important + 3 项 Minor。按执行纪律 Important 进一轮修复（TDD：每项先复现探针看红 → 修绿 → 全套件绿），Minor 记账本待办。以下计数为该轮历史快照，不代表当前测试覆盖结论。
 
-- **F1 冷加载深链误报**：新页面（无启动快照/none）冷深链 `#/session/<id>` 时 miss-refetch 分支曾以本地 `tasks[id]` 是否已有作命中判据，命中后 `expandTaskOrCreate` 却依赖不同的 `shadow` 快照判断，冷加载竞态下误报「会话不存在或已删除」并把用户弹回会话库。修复：补拉分支改按补拉响应内容判定命中（`hit`），依赖服务端事实而非本地可变状态；命中时清 `detailFetching`、`upsertTask(hit)`、若恰在详情且 id 不同则原地重渲染详情。RED（复现冷加载误报）→ GREEN，全量 38/38 仍绿。
-- **F2 详情内重命名/归档后头部不即时刷新**：详情内改名保存 / 归档后，`.detail-name`、`.chip.arch` 停在旧值，直到重进详情。修复：`patchDetailStatus` 扩展三分支——名称即时刷（`t.name || t.prompt || id`，与 `renderDetail` 同表达式）；保存成功（`renamingId` 已清）即移除 `.rename-row`；归档 chip 按 `t.archived` 增删（文案「已归档」与 `renderDetail` 一致）。RED（真实 DOM 菜单驱动探针，改名/归档/恢复三断言失败）→ GREEN，全量 38/38 仍绿。
+- **F1 冷加载深链误报**：新页面（无启动快照/none）冷深链 `#/session/<id>` 时 miss-refetch 分支曾以本地 `tasks[id]` 是否已有作命中判据，命中后 `expandTaskOrCreate` 却依赖不同的 `shadow` 快照判断，冷加载竞态下误报「会话不存在或已删除」并把用户弹回会话库。修复：补拉分支改按补拉响应内容判定命中（`hit`），依赖服务端事实而非本地可变状态；命中时清 `detailFetching`、`upsertTask(hit)`、若恰在详情且 id 不同则原地重渲染详情。RED（复现冷加载误报）→ GREEN，该轮全量测试仍绿（历史计数见本节开头，非当前结论）。
+- **F2 详情内重命名/归档后头部不即时刷新**：详情内改名保存 / 归档后，`.detail-name`、`.chip.arch` 停在旧值，直到重进详情。修复：`patchDetailStatus` 扩展三分支——名称即时刷（`t.name || t.prompt || id`，与 `renderDetail` 同表达式）；保存成功（`renamingId` 已清）即移除 `.rename-row`；归档 chip 按 `t.archived` 增删（文案「已归档」与 `renderDetail` 一致）。RED（真实 DOM 菜单驱动探针，改名/归档/恢复三断言失败）→ GREEN，该轮全量测试仍绿（历史计数见本节开头，非当前结论）。
 - **菜单生命周期**（既有设计，不改）：详情菜单由 `renderDetail` 整重建（闭包快照），归档后用菜单「恢复到活跃」须重进详情（renderDetail 重建菜单）——列表视图同语义，非缺陷。
 - **3 项 Minor 记账本（deferred，不修）**：Bug A 详情补拉找到后短滞留「加载中…」（先清 loading 再补拉可避免）；Bug B 详情节流中 `detailFetching` 未清导致二次深链死面板（`expandedId` 变更未清理）;Bug C 终态任务冷进详情 dpulse 空白（冷进不画终态槽，仅实时事件驱动）。
 - 终审 16 条 Ruling 裁决 14 Stand / 2 Note / 0 Overrule；结论从「可交付（有条件）」升级为可发版。
-- 终版打包（本轮重建）：`__pycache__` 不入包；两级 SHA256 重算校验通过；index.html sha256 `5d0149e1…07`；scheduler.py `fd43c0d0…826` 零改动。
-- **aarch64 真机冒烟仍待目标机执行**（边界原样强调）；本机 macOS + 协议桩全绿，不视为生产验收。
+- 终版打包（本轮重建）：`__pycache__` 不入包；两级 SHA256 重算校验通过；index.html sha256 `5d0149e1…07`；历史快照（2026-11-23）中 scheduler.py 保持 `fd43c0d0…826` 未改动。
+- **aarch64 真机冒烟仍待目标机执行**（边界原样强调）；历史记录（2026-11-23 终审时）：当时本机 macOS + 协议桩全绿，不视为生产验收。
 
 ## 2026-12-11 修复轮（P0-P3）
 

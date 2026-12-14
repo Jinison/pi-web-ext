@@ -286,7 +286,7 @@ class HistoryResumeTests(unittest.TestCase):
             "detail_provider_change_rebuilds_models": "pSel.onchange=function(){refreshSessionModels(\"\", thSel.value);}" in html,
             "detail_thinking_level_fallback_is_valid": "if (levels.indexOf(wanted) < 0) wanted = t.piThinking || \"high\";" in html,
             "resume_unavailable_toast": 'x && x.code === "resume_unavailable"' in html and "此会话没有可恢复上下文，无法续接" in html,
-            "bridge_evidence_collapsed": "(data.events || []).slice(-30).forEach" in html and 'var details = document.createElement("details")' in html and "body.appendChild(details)" in html,
+            "bridge_evidence_collapsed": "events.slice(-30).forEach" in html and 'var details = document.createElement("details")' in html and "body.appendChild(details)" in html,
         }
         self.assertEqual([name for name, ok in checks.items() if not ok], [])
 
@@ -711,7 +711,7 @@ process.stdout.write(ok?'OK':'FAIL '+JSON.stringify(requests));
             "function renderResumeConversation(id)",
             "rec.kind === \"text\" && rec.text != null",
             "Pi 回复",
-            "appendResumeConversation(vd, id)",
+            "appendResumeConversation(conversationBox, id)",
         ):
             self.assertIn(needle, html)
 
