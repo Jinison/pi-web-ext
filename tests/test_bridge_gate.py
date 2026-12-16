@@ -859,12 +859,21 @@ class BridgeGateTests(unittest.TestCase):
 
 
 class BridgeEvidenceRealShapeTests(unittest.TestCase):
-    """D3：用真实采集到的事件形态验证门禁判定。"""
+    """D3：用去标识化的稳定事件样例验证门禁判定。"""
     @classmethod
     def setUpClass(cls) -> None:
-        cls.events = json.loads(Path("/tmp/po-d123-e2e-20261214/evidence-1.json").read_text(encoding="utf-8"))["events"]
+        # 不依赖某台机器上的 /tmp 实测证据文件，避免 CI 因运行环境不同而失败。
+        cls.events = [
+            {"kind": "rpc_command", "status": "ok", "payload": {}},
+            {"kind": "entry_index_consistency", "status": "ok", "payload": {"matched": True}},
+            {"kind": "jsonl_cross_check", "status": "ok", "payload": {"matched": True}},
+            {"kind": "constraint_survival", "status": "ok", "payload": {"total": 1, "survivalRate": 1.0}},
+            {"kind": "spawn_mapping", "status": "ok", "payload": {"used": False, "status": "N/A", "applicable": False}},
+            {"kind": "trigger_classified", "status": "deferred", "payload": {"triggerType": "unknown"}},
+            {"kind": "fork_prefix_check", "status": "blocked", "payload": {"matched": False, "beforeCompaction": False}},
+        ]
 
-    def test_real_success_events_are_not_automatically_all_met(self) -> None:
+    def test_success_events_do_not_mask_incomplete_evidence(self) -> None:
         summary = scheduler.bridge_evidence_summary(self.events)
         self.assertFalse(summary["allMet"])
         self.assertFalse(summary["checklist"]["compaction_prefix_check"])
