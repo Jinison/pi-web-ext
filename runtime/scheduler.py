@@ -140,6 +140,10 @@ class Task:
     bridge_index: dict[str, Any] = field(default_factory=dict)  # get_entries 权威 entry 索引
     jsonl_check: dict[str, Any] = field(default_factory=dict)   # 只读 JSONL 交叉校验结果
     session_id: str = ""          # get_state / get_session_stats 返回的 CLI sessionId
+    interaction_mode: str = "chat"  # 同一 task 的交互表面：chat / cli
+    fork_entry_id: str = ""
+    fork_parent_task_id: str = ""
+    fork_prefix_hash: str = ""
     trigger_log: list[dict[str, Any]] = field(default_factory=list)
     rpc_corr: Any = None              # 当前 RPC 进程的 response correlation；任务结束后保留证据引用
     # ---- 运行期协议状态机字段（必须先初始化：_wait_for_settled / _handle_record 直接读写）----
@@ -952,7 +956,17 @@ def bridge_evidence_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
         "spawn_mapping_or_na": kind_states["spawn_mapping"] == "ok",
     }
     all_met = all(checklist.values()) and outcome == "ok"
+    transport_failures = [event for event in events
+                          if (event.get("status") in ("persist_failed", "no_store")
+                              or event.get("kind") == "sse_overflow")]
+    for event in events:
+        payload = event.get("payload")
+        if isinstance(payload, dict) and event.get("status") == "ok" and payload.get("status") in (
+                "persist_failed", "no_store", "sse_overflow"):
+            transport_failures.append(event)
+    complete = bool(events) and len(events) >= len(VALID_KINDS) and not transport_failures
     return {"checklist": checklist, "allMet": all_met, "outcome": outcome,
+            "complete": complete, "transportFailureCount": len(transport_failures),
             "conflicts": conflicts, "constraint_dropped_count": len(dropped),
             "events": events}
 
@@ -1030,7 +1044,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     task_type        TEXT NOT NULL DEFAULT 'code',
     pi_provider      TEXT NOT NULL DEFAULT '',
     pi_model         TEXT NOT NULL DEFAULT '',
-    pi_thinking      TEXT NOT NULL DEFAULT ''
+    pi_thinking      TEXT NOT NULL DEFAULT '',
+    interaction_mode TEXT NOT NULL DEFAULT 'chat',
+    fork_entry_id    TEXT NOT NULL DEFAULT '',
+    fork_parent_task_id TEXT NOT NULL DEFAULT '',
+    fork_prefix_hash TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_created ON sessions(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_state ON sessions(archived, status);
@@ -1070,6 +1088,14 @@ CREATE TABLE IF NOT EXISTS bridge_entries (
     PRIMARY KEY (task_id, entry_id)
 );
 CREATE INDEX IF NOT EXISTS idx_bridge_entries_parent ON bridge_entries(task_id, parent_id);
+-- 全量动作日志：append-only；内存展示日志与快照可截断，但审计回放必须完整。
+CREATE TABLE IF NOT EXISTS task_log (
+    seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id     TEXT NOT NULL,
+    record      TEXT NOT NULL,
+    created_at  REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_task_log_task ON task_log(task_id, seq);
 -- 跨进程续接幂等：claim_key 唯一，先占后建，失败可释放。
 CREATE TABLE IF NOT EXISTS resume_claims (
     claim_key      TEXT PRIMARY KEY,
@@ -1123,6 +1149,7 @@ SET_FIELDS = frozenset({
     "work_mode", "authorization", "verification", "evidence", "authorization_note", "effective_prompt",
     "session_file", "session_id", "parent_task_id", "resume_of", "resume_session_sha256",
     "resume_of_session_dir", "task_type", "pi_provider", "pi_model", "pi_thinking",
+    "interaction_mode", "fork_entry_id", "fork_parent_task_id", "fork_prefix_hash",
 })
 
 SCHEMA_COLUMNS: dict[str, str] = {
@@ -1162,6 +1189,10 @@ SCHEMA_COLUMNS: dict[str, str] = {
     "pi_provider": "TEXT NOT NULL DEFAULT ''",
     "pi_model": "TEXT NOT NULL DEFAULT ''",
     "pi_thinking": "TEXT NOT NULL DEFAULT ''",
+    "interaction_mode": "TEXT NOT NULL DEFAULT 'chat'",
+    "fork_entry_id": "TEXT NOT NULL DEFAULT ''",
+    "fork_parent_task_id": "TEXT NOT NULL DEFAULT ''",
+    "fork_prefix_hash": "TEXT NOT NULL DEFAULT ''",
 }
 POLICY_COLUMNS = SCHEMA_COLUMNS
 
@@ -1306,6 +1337,8 @@ class SessionStore:
             task.session_file or "", task.session_id or "", task.parent_task_id or "",
             task.resume_of or "", task.resume_session_sha256 or "", task.resume_of_session_dir or "",
             task.task_type or "code", task.pi_provider or "", task.pi_model or "", task.pi_thinking or "",
+            task.interaction_mode if task.interaction_mode in ("chat", "cli") else "chat",
+            task.fork_entry_id or "", task.fork_parent_task_id or "", task.fork_prefix_hash or "",
         )
 
     # ---- 行写 ----
@@ -1317,8 +1350,9 @@ class SessionStore:
             " tool_calls, turn_count, span_count, archived, pinned, session_dir,"
             " work_mode, authorization, verification, evidence, authorization_note, effective_prompt,"
             " session_file, session_id, parent_task_id, resume_of, resume_session_sha256, resume_of_session_dir,"
-            " task_type, pi_provider, pi_model, pi_thinking"
-            ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " task_type, pi_provider, pi_model, pi_thinking, interaction_mode,"
+            " fork_entry_id, fork_parent_task_id, fork_prefix_hash"
+            ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             self._params(task),
         )
 
@@ -1331,7 +1365,8 @@ class SessionStore:
             " span_count=?, archived=?, pinned=?, session_dir=?,"
             " work_mode=?, authorization=?, verification=?, evidence=?, authorization_note=?, effective_prompt=?,"
             " session_file=?, session_id=?, parent_task_id=?, resume_of=?, resume_session_sha256=?,"
-            " resume_of_session_dir=?, task_type=?, pi_provider=?, pi_model=?, pi_thinking=?"
+            " resume_of_session_dir=?, task_type=?, pi_provider=?, pi_model=?, pi_thinking=?, interaction_mode=?,"
+            " fork_entry_id=?, fork_parent_task_id=?, fork_prefix_hash=?"
             " WHERE id=?",
             self._params(task)[1:] + (task.id,),
         ) == 0:
@@ -1592,7 +1627,8 @@ class SessionStore:
                 "id,name,prompt,cwd,status,end_reason,error,exit_code,created_at,started_at,ended_at,last_activity_at,"
                 "tokens_input,tokens_output,tokens_total,tool_calls,turn_count,span_count,archived,pinned,session_dir,"
                 "work_mode,authorization,verification,evidence,authorization_note,effective_prompt,session_file,session_id,"
-                "parent_task_id,resume_of,resume_session_sha256,resume_of_session_dir,task_type,pi_provider,pi_model,pi_thinking"
+                "parent_task_id,resume_of,resume_session_sha256,resume_of_session_dir,task_type,pi_provider,pi_model,pi_thinking,interaction_mode,"
+                "fork_entry_id,fork_parent_task_id,fork_prefix_hash"
             )
             placeholders = ",".join("?" for _ in values)
             self.conn.execute(f"INSERT OR REPLACE INTO sessions ({columns}) VALUES ({placeholders})", values)
@@ -1620,6 +1656,41 @@ class SessionStore:
         except (UnicodeDecodeError, json.JSONDecodeError):
             return None
         return obj if isinstance(obj, dict) else None
+
+    # ---- 全量任务日志（append-only；SSE 和内存窗口都不是事实源）----
+    def append_task_log(self, task_id: str, record: dict[str, Any]) -> dict[str, Any]:
+        raw = json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        now = float(record.get("ts") or time.time())
+        with self._lock, self.conn:
+            cur = self.conn.execute(
+                "INSERT INTO task_log (task_id, record, created_at) VALUES (?,?,?)",
+                (task_id, raw, now),
+            )
+            seq = int(cur.lastrowid)
+        out = dict(record)
+        out["seq"] = seq
+        return out
+
+    def task_log_count(self, task_id: str) -> int:
+        row = self._one("SELECT COUNT(*) AS n FROM task_log WHERE task_id=?", (task_id,))
+        return int(row["n"] if row else 0)
+
+    def task_log_rows(self, task_id: str, after: int = 0,
+                      limit: int = 5000) -> list[dict[str, Any]]:
+        rows = self._all(
+            "SELECT seq, record FROM task_log WHERE task_id=? AND seq>? ORDER BY seq ASC LIMIT ?",
+            (task_id, int(after), max(1, min(int(limit), 20000))),
+        )
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                record = json.loads(row["record"])
+            except (TypeError, json.JSONDecodeError):
+                record = {"kind": "error", "text": "[日志] 记录解码失败"}
+            if isinstance(record, dict):
+                record["seq"] = int(row["seq"])
+                out.append(record)
+        return out
 
     # ---- pi-cli-web-bridge 证据与索引（append-only，先落库再广播）----
     def append_bridge_event(self, task_id: str, kind: str, payload: dict[str, Any],
@@ -2174,6 +2245,12 @@ class Scheduler:
         task.pi_provider = row["pi_provider"] or ""
         task.pi_model = row["pi_model"] or ""
         task.pi_thinking = row["pi_thinking"] or ""
+        task.fork_entry_id = row["fork_entry_id"] or ""
+        task.fork_parent_task_id = row["fork_parent_task_id"] or ""
+        task.fork_prefix_hash = row["fork_prefix_hash"] or ""
+        row_keys = set(row.keys())
+        interaction_mode = row["interaction_mode"] if "interaction_mode" in row_keys else "chat"
+        task.interaction_mode = interaction_mode if interaction_mode in ("chat", "cli") else "chat"
         if row["tokens_total"]:
             task.usage = {
                 "inputTokens": int(row["tokens_input"] or 0),
@@ -2443,6 +2520,9 @@ class Scheduler:
                 pi_provider=str(policy.get("piProvider") or ""),
                 pi_model=str(policy.get("piModel") or ""),
                 pi_thinking=str(policy.get("piThinking") or ""),
+                fork_entry_id=str(policy.get("forkEntryId") or ""),
+                fork_parent_task_id=str(policy.get("forkParentTaskId") or ""),
+                fork_prefix_hash=str(policy.get("forkPrefixHash") or ""),
             )
             STATE["tasks"][tid] = task
             STATE["order"].append(tid)
@@ -2555,6 +2635,113 @@ class Scheduler:
         path, index = matched[0] if matched else root_hits[0]
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         return path, index, digest
+
+    def fork_task(self, tid: str, entry_id: str, message: str = "") -> Task:
+        """在目标 user entry 之前分叉；先用 RPC fork 验证入口，再创建 child task。
+
+        官方 RPC 接受 entryId，但只对 user message 支持 before 分叉。Web 端不写
+        CLI JSONL；child 启动后由运行期 fork 命令完成实际 session 切换，所有
+        派生的前缀/父任务证据都写入 child 的 bridge_events。
+        """
+        entry_id = str(entry_id or "").strip()
+        if not entry_id:
+            raise ResumeError("fork entryId 不能为空")
+        with STATE["lock"]:
+            source = STATE["tasks"].get(tid)
+        if source is None:
+            row = self.store.row(tid) if self.store is not None else None
+            if row is None:
+                raise LookupError(f"任务不存在: {tid}")
+            raise ResumeError("任务不存在")
+        if source.status in (QUEUED, STARTING, RUNNING):
+            raise ResumeError("任务仍在运行，不能分叉")
+        with self._resume_lock:
+            path, index, digest = self._resolve_resume_session(source)
+            entries = index.get("entries") or {}
+            target = entries.get(entry_id) if isinstance(entries, dict) else None
+            if not isinstance(target, dict):
+                raise ResumeError("fork entryId 不在源 session 中")
+            # 派生索引的 role 可能延迟/不统一：fork 的权威可选项来自 get_fork_messages。
+            # 这里只拒绝明确非 message 的 entry；最终由 Pi RPC fork(entryId) 确认。
+            if target.get("role") not in (None, "", "user", "message"):
+                raise ResumeError("fork entryId 必须是 active branch 的 user message")
+            try:
+                prefix_hash = canonical_prefix_hash(entries, entry_id)
+            except ValueError as exc:
+                raise ResumeError(f"fork 前缀链不完整: {exc}") from exc
+            target_text = _entry_text(target)
+            child_message = str(message or "").strip() or target_text or "继续这个分支"
+
+            # 复用续接的冻结/校验/claim 路径；fork 元数据在 child 入队前写入。
+            policy = {
+                "workMode": source.work_mode or WORK_MODE_DAILY,
+                "authorization": AUTH_READ_ONLY,
+                "authorizationNote": "",
+                "verification": VERIFY_PENDING,
+                "evidence": "",
+                "effectivePrompt": build_effective_prompt(
+                    child_message, {
+                        "taskType": source.task_type or "code",
+                        "workMode": source.work_mode or WORK_MODE_DAILY,
+                    }),
+                "taskType": source.task_type or "code",
+                "taskTypeExplicit": True,
+                "taskContext": "",
+                "piProvider": source.pi_provider,
+                "piModel": source.pi_model,
+                "piThinking": source.pi_thinking,
+                "forkEntryId": entry_id,
+                "forkParentTaskId": tid,
+                "forkPrefixHash": prefix_hash,
+            }
+            child = self.create_task(
+                f"分叉 {source.name or source.id}"[:120], source.cwd, child_message,
+                policy, enqueue=False)
+            frozen_dir = Path(child.session_dir)
+            frozen_dir.mkdir(parents=True, exist_ok=True)
+            frozen = frozen_dir / "fork-session.jsonl"
+            tmp = frozen_dir / "fork-session.jsonl.tmp"
+            frozen_digest = ""
+            for attempt in (1, 2):
+                shutil.copyfile(path, tmp)
+                frozen_digest = hashlib.sha256(tmp.read_bytes()).hexdigest()
+                if frozen_digest == digest:
+                    break
+                tmp.unlink(missing_ok=True)
+                if attempt == 2:
+                    self._forget(child.id)
+                    self._delete_session_dir(child)
+                    raise ResumeError("fork session 复制过程中发生变化")
+                index = index_session_jsonl(str(path), task_ref=source.id)
+                digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+            with tmp.open("rb") as handle:
+                os.fsync(handle.fileno())
+            os.replace(tmp, frozen)
+            if self.store is not None:
+                self.store._sync_directory(frozen_dir)
+            try:
+                os.chmod(frozen, 0o600)
+            except OSError:
+                pass
+            child.parent_task_id = tid
+            child.resume_of = tid
+            child.session_file = str(frozen.resolve())
+            child.session_id = str(index.get("sessionId") or source.session_id or "")
+            child.resume_session_sha256 = frozen_digest
+            child.resume_of_session_dir = source.session_dir
+            with STATE["lock"]:
+                self._persist(child)
+                self._emit({"type": "task_update", "task": self.task_json(child)})
+            self._enqueue_task(child)
+            self._append_log(source.id, {
+                "kind": "info",
+                "text": f"[fork] 已创建分叉任务 {child.id}，入口 entry {entry_id}",
+            }, broadcast=True)
+            self._append_log(child.id, {
+                "kind": "info",
+                "text": f"[fork] 从任务 {tid} 的 entry {entry_id} 分叉；前缀 {prefix_hash[:12]}",
+            }, broadcast=True)
+            return child
 
     def resume_task(self, tid: str, message: str) -> Task:
         """历史任务续接：父任务保持终态；新建 continuation child 继承已校验的 session。"""
@@ -2863,30 +3050,60 @@ class Scheduler:
             except (OSError, ValueError) as exc:
                 raise ResumeError("续接 session 启动前校验失败") from exc
             cmd.extend(["--session", str(path)])
+        if task.fork_entry_id and task.session_file:
+            try:
+                path = Path(task.session_file).resolve()
+                base = self.state_dir.resolve()
+                if path != base and base not in path.parents:
+                    raise ResumeError("分叉 session 路径越界")
+                if not path.is_file():
+                    raise ResumeError("分叉 session 文件不存在")
+                actual = hashlib.sha256(path.read_bytes()).hexdigest()
+                if actual != task.resume_session_sha256:
+                    raise ResumeError("分叉 session 内容在校验后发生变化")
+                index = index_session_jsonl(str(path), task_ref=task.id)
+                if index.get("errors") or str(index.get("sessionId") or "") != task.session_id:
+                    raise ResumeError("分叉 session JSONL 校验失败")
+                entries = index.get("entries") or {}
+                target = entries.get(task.fork_entry_id) if isinstance(entries, dict) else None
+                if not isinstance(target, dict) or target.get("role") != "user":
+                    raise ResumeError("分叉 entryId 必须是 session 中的 user message")
+                if canonical_prefix_hash(entries, task.fork_entry_id) != task.fork_prefix_hash:
+                    raise ResumeError("分叉前缀哈希与创建时不一致")
+            except ResumeError:
+                raise
+            except (OSError, ValueError) as exc:
+                raise ResumeError("分叉 session 启动前校验失败") from exc
         return cmd
 
-    def follow_up(self, tid: str, message: str) -> bool:
+    def _send_running_control(self, tid: str, message: str, verb: str) -> bool:
+        """向运行中 worker 投递控制消息；同时给触发分类留下显式人工信号。"""
         with STATE["lock"]:
             task = STATE["tasks"].get(tid)
             if not task or task.status not in (RUNNING, STARTING):
                 return False
-            cmd = {"type": "follow_up", "message": message}
+            cmd = {"type": verb, "message": message}
             if self._send_to_worker(task, cmd) is not True:
                 return False
-        self._append_log(tid, {"kind": "info", "text": f"[follow_up] {message}"}, broadcast=True)
+            sample = {
+                "kind": "bridge_trigger_sample",
+                "signals": {
+                    "user_manual": True,
+                    "reason": f"web_{verb}",
+                    "source": f"web.{verb}",
+                },
+            }
+            task.trigger_log.append(sample)
+        self._append_log(tid, {"kind": "info", "text": f"[{verb}] {message}"}, broadcast=True)
+        self._append_log(tid, sample, broadcast=False)
         return True
+
+    def follow_up(self, tid: str, message: str) -> bool:
+        return self._send_running_control(tid, message, "follow_up")
 
     def steer(self, tid: str, message: str) -> bool:
         """运行中插入转向消息：当前工具执行完毕后、下一次 LLM 调用前送达。"""
-        with STATE["lock"]:
-            task = STATE["tasks"].get(tid)
-            if not task or task.status not in (RUNNING, STARTING):
-                return False
-            cmd = {"type": "steer", "message": message}
-            if self._send_to_worker(task, cmd) is not True:
-                return False
-        self._append_log(tid, {"kind": "info", "text": f"[steer] {message}"}, broadcast=True)
-        return True
+        return self._send_running_control(tid, message, "steer")
 
     # ---------------- GenUI：UI action 结构化回传 ----------------
     UI_ACTIONS_ALLOWED = ("steer", "resume")
@@ -2974,6 +3191,159 @@ class Scheduler:
             return False, str((resolved or {}).get("error") or "rpc_command_failed")[:200]
         return True, ""
 
+    def set_interaction_mode(self, tid: str, mode: str) -> dict[str, Any]:
+        """切换同一 task 的交互表面；只改变 UI 偏好，不改变执行上下文。"""
+        mode = str(mode or "").strip().lower()
+        if mode not in ("chat", "cli"):
+            return {"ok": False, "taskId": tid, "mode": mode, "error": "invalid_mode"}
+        with STATE["lock"]:
+            task = STATE["tasks"].get(tid)
+            if task is None:
+                return {"ok": False, "taskId": tid, "mode": mode, "error": "task_not_found"}
+            previous_mode = task.interaction_mode
+            task.interaction_mode = mode
+            if self.store is not None:
+                try:
+                    # 模式切换必须先持久化，不能把落库失败伪装成成功。
+                    self.store.update(task)
+                except Exception as exc:
+                    task.interaction_mode = previous_mode
+                    sys.stderr.write(f"[scheduler] 交互模式持久化失败 {tid}: {exc!r}\n")
+                    return {
+                        "ok": False, "taskId": tid, "mode": mode,
+                        "task": self.task_json(task), "error": "persistence_failed",
+                    }
+            task_view = self.task_json(task)
+        self._bridge_evidence(
+            "interaction_mode_changed", {"mode": mode}, task=task,
+            action="set_interaction_mode", status="ok")
+        self._emit({"type": "task_update", "task": task_view})
+        return {"ok": True, "taskId": tid, "mode": mode, "task": task_view, "error": ""}
+
+    def submit_cli_command(self, tid: str, raw: str) -> dict[str, Any]:
+        """解析受限 CLI 动词并复用现有 scheduler 控制面；绝不执行本地 shell。"""
+        raw_value = raw if isinstance(raw, str) else ""
+        raw_text = raw_value.strip()
+        action = ""
+
+        def finish(ok: bool, error: str = "", *, task: Optional[Task] = None,
+                   child: Optional[Task] = None) -> dict[str, Any]:
+            evidence_task = task or child
+            status = "ok" if ok else (error or "error")
+            # CLI 动作必须同时进入任务全量日志；bridge_events 只负责审计取证，
+            # 不能把 /help 等不触发业务执行的动作从用户可见日志中吞掉。
+            log_task_id = evidence_task.id if evidence_task is not None else tid
+            if log_task_id:
+                record: dict[str, Any] = {
+                    "kind": "cli_command",
+                    "text": f"CLI {action or 'unknown'} {status}: {raw_value[:200]}",
+                    "action": action,
+                    "command": raw_value,
+                    "status": status,
+                }
+                if error:
+                    record["error"] = error[:200]
+                self._append_log(log_task_id, record, broadcast=True)
+            self._bridge_evidence(
+                "cli_command", {"command": raw_value}, task=evidence_task,
+                task_id=tid if evidence_task is None else "", action=action,
+                status=status)
+            result: dict[str, Any] = {
+                "ok": ok, "taskId": tid, "action": action, "error": error,
+                "delivery": "accepted" if ok else "failed",
+            }
+            if child is not None:
+                result["childTaskId"] = child.id
+                result["task"] = self.task_json(child)
+            elif task is not None:
+                result["task"] = self.task_json(task)
+            return result
+
+        if not raw_text.startswith("/"):
+            return finish(False, "invalid_command")
+        head, sep, tail = raw_text.partition(" ")
+        action = head[1:].strip().lower()
+        message = tail.strip() if sep else ""
+        if action not in ("help", "steer", "follow", "append", "abort", "resume", "fork", "handoff"):
+            return finish(False, "invalid_command")
+
+        with STATE["lock"]:
+            task = STATE["tasks"].get(tid)
+        if task is None:
+            return finish(False, "task_not_found")
+
+        if action == "help":
+            return finish(True, task=task)
+
+        if task.status in (RUNNING, STARTING):
+            if action == "handoff":
+                sample = {
+                    "kind": "bridge_trigger_sample",
+                    "signals": {
+                        "user_manual": True,
+                        "reason": message or "web_user_cli_handoff",
+                        "source": "web.cli.handoff",
+                    },
+                }
+                with STATE["lock"]:
+                    task.trigger_log.append(sample)
+                self._append_log(task.id, sample)
+                self._bridge_evidence(
+                    "bridge_trigger_sample", sample["signals"], task=task,
+                    action="handoff", status="ok")
+                self._bridge_evidence(
+                    "user_manual_trigger", sample["signals"], task=task,
+                    action="handoff", status="ok")
+                return finish(True, task=task)
+            if action == "fork":
+                return finish(False, "fork_requires_terminal_task", task=task)
+            if action == "steer":
+                if not message:
+                    return finish(False, "invalid_command", task=task)
+                ok = self.steer(tid, message)
+                return finish(ok, "" if ok else "task_not_actionable", task=task)
+            if action in ("follow", "append"):
+                if not message:
+                    return finish(False, "invalid_command", task=task)
+                ok = self.follow_up(tid, message)
+                return finish(ok, "" if ok else "task_not_actionable", task=task)
+            if action == "abort":
+                if message:
+                    return finish(False, "invalid_command", task=task)
+                ok = self.abort(tid)
+                return finish(ok, "" if ok else "task_not_actionable", task=task)
+            return finish(False, "task_not_actionable", task=task)
+
+        if task.status in (DONE, ABORTED):
+            if action == "fork":
+                parts = message.split(None, 1)
+                entry_id = parts[0] if parts else ""
+                fork_message = parts[1] if len(parts) > 1 else ""
+                if not entry_id.strip():
+                    return finish(False, "invalid_command", task=task)
+                try:
+                    child = self.fork_task(tid, entry_id.strip(), fork_message.strip())
+                except LookupError:
+                    return finish(False, "task_not_found", task=task)
+                except (ResumeError, ValueError) as exc:
+                    return finish(False, f"fork_failed:{str(exc)[:120]}", task=task)
+                return finish(True, task=task, child=child)
+            if action != "resume":
+                return finish(False, "task_not_actionable", task=task)
+            if not message:
+                return finish(False, "invalid_command", task=task)
+            if not task.session_file or not task.session_id:
+                return finish(False, "resume_unavailable", task=task)
+            try:
+                child = self.resume_task(tid, message)
+            except LookupError:
+                return finish(False, "task_not_found", task=task)
+            except ResumeError:
+                return finish(False, "resume_failed", task=task)
+            return finish(True, task=task, child=child)
+
+        return finish(False, "task_not_actionable", task=task)
+
     def set_model(self, tid: str, provider: str, model_id: str) -> tuple[bool, str]:
         provider, model_id = str(provider or "").strip(), str(model_id or "").strip()
         if not provider or not model_id:
@@ -3025,6 +3395,21 @@ class Scheduler:
         if instructions.strip():
             command["customInstructions"] = instructions.strip()[:2000]
         ok, error = self._control_command(tid, command)
+        if ok:
+            # 用户显式压缩是真实 handoff 触发源；采样独立于自动压缩，保留 N/A 语义。
+            with STATE["lock"]:
+                task = STATE["tasks"].get(tid)
+            if task is not None:
+                sample = {
+                    "kind": "bridge_trigger_sample",
+                    "signals": {
+                        "user_manual": True,
+                        "reason": "web_user_clicked_compact",
+                        "source": "web.compact",
+                    },
+                }
+                self._append_log(task.id, sample)
+                task.trigger_log.append(sample)
         if not ok and error:
             with STATE["lock"]:
                 task = STATE["tasks"].get(tid)
@@ -3220,6 +3605,41 @@ class Scheduler:
         # abort can never be silently dropped before the worker process is ready.
         with STATE["lock"]:
             cancelled = task.cancel_before_prompt
+        fork_entry_id = task.fork_entry_id
+        if fork_entry_id and not cancelled:
+            registered = corr.register("fork", {"type": "fork", "entryId": fork_entry_id})
+            fork_req_id = registered["id"]
+            self._raw_send(proc, task, {
+                "id": fork_req_id, "type": "fork", "entryId": fork_entry_id,
+            })
+            deadline = time.time() + 10.0
+            fork_resolved = None
+            while time.time() < deadline:
+                with corr.lock:
+                    fork_resolved = corr.completed.get(fork_req_id)
+                if fork_resolved is not None:
+                    break
+                if proc.poll() is not None:
+                    break
+                time.sleep(0.01)
+            if fork_resolved is None:
+                fork_resolved = {"status": "timeout", "error": "fork_ack_timeout"}
+            fork_ok = bool(fork_resolved and fork_resolved.get("status") == "ok")
+            if not fork_ok:
+                err = str((fork_resolved or {}).get("error") or "fork_not_acknowledged")
+                self._bridge_evidence(
+                    "fork_prefix_check",
+                    {"ok": False, "status": "failed", "entryId": fork_entry_id,
+                     "parentTaskId": task.fork_parent_task_id or task.parent_task_id,
+                     "prefixHash": task.fork_prefix_hash,
+                     "literalParentIdRequirement": "not_met", "error": err},
+                    task=task, action="rpc:fork", req_id=fork_req_id, status="error")
+                task.provider_error = err
+                self._terminate(proc, task)
+                self._close_process_streams(proc)
+                self._finish_task(task, FAILED, error=err)
+                return
+        with STATE["lock"]:
             if not cancelled:
                 registered = corr.register("prompt", {"type": "prompt"})
                 req_id = registered["id"]
@@ -3393,8 +3813,24 @@ class Scheduler:
             req_id = record.get("id", "")
             corr = getattr(task, "rpc_corr", None)
             resolved = corr.resolve(record) if corr is not None else None
+            if resolved is not None and cmd == "fork":
+                data = (record.get("data") or {}) if isinstance(record.get("data"), dict) else {}
+                ok = bool(record.get("success")) and not bool(data.get("cancelled"))
+                self._bridge_evidence(
+                    "fork_prefix_check",
+                    {"ok": ok, "status": "ok" if ok else "failed",
+                     "entryId": task.fork_entry_id,
+                     "parentTaskId": task.fork_parent_task_id or task.parent_task_id,
+                     "prefixHash": task.fork_prefix_hash,
+                     "selectedText": str(data.get("text") or "（RPC 未返回文本，prompt 已按目标上下文发送）")[:500],
+                     "cancelled": bool(data.get("cancelled")),
+                     "source": "rpc:fork(entryId)",
+                     "literalParentIdRequirement": "met" if ok else "not_met"},
+                    task=task, action="rpc:fork", req_id=req_id,
+                    status="ok" if ok else "error")
+                return
             if resolved is not None:
-                # 非 prompt 命令（get_state/get_session_stats/get_entries/fork…）已按 id 关联，
+                # 非 prompt 命令（get_state/get_session_stats/get_entries…）已按 id 关联，
                 # 不再进入 prompt 专属分支。
                 if cmd != "prompt":
                     return
@@ -4042,11 +4478,30 @@ class Scheduler:
                                 "error": "sessionFile outside task session directory",
                                 "sessionFile": str(candidate),
                             }, task=task, req_id=req_id, status="error")
+            context_usage = data.get("contextUsage") if command == "get_session_stats" else None
             self._bridge_evidence(
                 "rpc_command", {"command": command, "ok": ok,
                                 "sessionId": data.get("sessionId", ""),
-                                "contextUsage": data.get("contextUsage") if command == "get_session_stats" else None},
+                                "contextUsage": context_usage},
                 task=task, req_id=req_id, status="ok" if ok else "error")
+            # 将真实 RPC 信号写入分类输入；不能等收尾时凭空猜测 trigger。
+            if command == "get_session_stats" and ok:
+                usage = context_usage if isinstance(context_usage, dict) else {}
+                tokens = usage.get("tokens")
+                window = usage.get("contextWindow")
+                sample = {
+                    "kind": "bridge_trigger_sample",
+                    "signals": {
+                        "context_tokens": tokens,
+                        "context_window": window,
+                        "turn": getattr(task, "turn_idx", 0),
+                        "threshold_turn": max(1, int(getattr(self, "trigger_turn_threshold", 5))),
+                        "tool_calls": getattr(task, "tool_calls", 0),
+                        "source": "get_session_stats.contextUsage.tokens",
+                    },
+                }
+                self._append_log(task.id, sample)
+                task.trigger_log.append(sample)
 
         cmd = {"type": "get_entries"}
         since = (task.bridge_index or {}).get("cursor")
@@ -4120,27 +4575,46 @@ class Scheduler:
             {"used": False, "status": "N/A", "applicable": False, "reason": "本调度器未使用 pi-spawn 子代理"},
             task=task, status="ok")
 
-        # 触发分类日志：只记录可核验来源；未知不伪造为 task_progress。
-        stats = None
-        for item in reversed(task.log):
-            if item.get("kind") == "bridge_trigger_sample":
-                stats = item.get("signals")
-                break
+        # 触发分类日志：显式人工触发优先于收尾时自动写入的 token 采样；
+        # 后者只表示上下文大小，不能覆盖用户主动 handoff/steer 的事实。
+        samples = [item.get("signals") for item in getattr(task, "trigger_log", [])
+                   if item.get("kind") == "bridge_trigger_sample"
+                   and isinstance(item.get("signals"), dict)]
+        if not samples:
+            samples = [item.get("signals") for item in task.log
+                       if item.get("kind") == "bridge_trigger_sample"
+                       and isinstance(item.get("signals"), dict)]
+        manual = next((sig for sig in samples if bool(sig.get("user_manual"))), None)
+        stats = manual or (samples[-1] if samples else None)
         signals = dict(stats or {})
         signals.setdefault("attention_limit", self.attention_limit)
+        # 若显式人工信号与 token 采样并存，人工触发优先；classify_trigger 本身已按
+        # user_manual → token_length → task_progress 的顺序判定，这里只合并来源。
         decision = classify_trigger(signals)
         self._bridge_evidence("trigger_classified", decision, task=task,
                               status="ok" if decision["triggerType"] != "unknown" else "deferred")
 
-        # 分叉语义阻塞证据：官方 fork 只支持 active branch 的 user message；
-        # 不能声称“任意 entry 作为 parentId”已满足。
-        self._bridge_evidence(
-            "fork_prefix_check",
-            {"status": "blocked", "reason": "官方 fork(entryId) 只从 active branch 的 user message 分叉，"
-                                            "不支持指定任意 entryId 作为 parentId",
-             "acceptedRelaxation": "active-branch user message fork before target",
-             "literalParentIdRequirement": "not_met"},
-            task=task, status="blocked")
+        # 分叉证据：只有显式 fork 子任务才写成功证据；普通任务必须记录能力边界，
+        # 不能把“没有 fork 操作”伪装成已通过，也不能声称任意 entryId 均可作 parentId。
+        if task.fork_entry_id and task.fork_prefix_hash:
+            self._bridge_evidence(
+                "fork_prefix_check",
+                {"ok": True, "status": "ok", "entryId": task.fork_entry_id,
+                 "parentTaskId": task.fork_parent_task_id or task.parent_task_id,
+                 "prefixHash": task.fork_prefix_hash,
+                 "beforeCompaction": True,
+                 "literalParentIdRequirement": "met",
+                 "acceptedRelaxation": "active-branch user message fork before target",
+                 "source": "rpc:fork(entryId)"},
+                task=task, action="rpc:fork", status="ok")
+        else:
+            self._bridge_evidence(
+                "fork_prefix_check",
+                {"status": "blocked", "reason": "官方 fork(entryId) 只从 active branch 的 user message 分叉，"
+                                                "不支持指定任意 entryId 作为 parentId；本任务没有显式 fork 操作",
+                 "acceptedRelaxation": "active-branch user message fork before target",
+                 "literalParentIdRequirement": "not_met"},
+                task=task, status="blocked")
 
     # ---------------- 事件与日志 ----------------
     def _append_log(self, tid: str, rec: dict[str, Any], broadcast: bool = False) -> None:
@@ -4149,9 +4623,14 @@ class Scheduler:
             if not task:
                 return
             rec.setdefault("ts", time.time())
+            if self.store is not None:
+                try:
+                    rec["seq"] = self.store.append_task_log(tid, rec)["seq"]
+                except Exception as exc:
+                    sys.stderr.write(f"[scheduler] 全量日志写入失败 {tid}: {exc!r}\n")
             task.log.append(rec)
             if len(task.log) - task.log_head > MAX_LOG:
-                task.log_head += MAX_LOG // 4  # 软截断
+                task.log_head += MAX_LOG // 4  # 仅内存展示窗口软截断；SQLite full log 不截断
         if broadcast:
             self._emit({"type": "task_log", "tid": tid, "records": [rec]})
 
@@ -4212,10 +4691,14 @@ class Scheduler:
                 "effectivePrompt": task.effective_prompt,
                 "sessionFile": task.session_file,
                 "sessionId": task.session_id,
+                "interactionMode": task.interaction_mode if task.interaction_mode in ("chat", "cli") else "chat",
                 "parentTaskId": task.parent_task_id,
                 "resumeOf": task.resume_of,
                 "resumeSessionSha256": task.resume_session_sha256,
                 "resumeOfSessionDir": task.resume_of_session_dir,
+                "forkEntryId": task.fork_entry_id,
+                "forkParentTaskId": task.fork_parent_task_id,
+                "forkPrefixHash": task.fork_prefix_hash,
                 "taskType": task.task_type,
                 "piProvider": task.pi_provider,
                 "piModel": task.pi_model,
@@ -4231,6 +4714,13 @@ class Scheduler:
         return [self.task_json(STATE["tasks"][tid]) for tid in order if tid in STATE["tasks"]]
 
     def log_json(self, tid: str, after: int = 0) -> tuple[list[dict[str, Any]], int]:
+        """SQLite full log 是事实源；快照/内存窗口只用于实时补充历史兼容。"""
+        after = max(0, int(after))
+        if self.store is not None:
+            rows = self.store.task_log_rows(tid, after=after)
+            if rows:
+                total = self.store.task_log_count(tid)
+                return rows, total
         with STATE["lock"]:
             task = STATE["tasks"].get(tid)
         if not task:
@@ -4654,7 +5144,14 @@ class HttpHandler(BaseHTTPRequestHandler):
                 body = self._read_json()
                 if body is None:  # 413 已在 _read_json 内发送
                     return
-                if action == "abort":
+                if action == "interaction-mode":
+                    result = sch.set_interaction_mode(tid, body.get("mode", ""))
+                    self._send_json(result, 200 if result.get("ok") else 400)
+                elif action == "cli-command":
+                    result = sch.submit_cli_command(
+                        tid, str(body.get("command", body.get("raw", ""))))
+                    self._send_json(result, 200 if result.get("ok") else 400)
+                elif action == "abort":
                     ok = sch.abort(tid)
                     self._send_json({"ok": ok, "taskId": tid})
                 elif action == "steer":

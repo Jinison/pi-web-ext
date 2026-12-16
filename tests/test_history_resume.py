@@ -900,7 +900,7 @@ process.stdout.write(ok?'OK':'FAIL '+JSON.stringify(requests));
         html = (ROOT / "runtime" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn('apiFetch("/api/events"', html)
         self.assertIn("fetch(url, {", html)
-        self.assertIn('apiFetch("/api/tasks/" + id + "/log")', html)
+        self.assertRegex(html, r'apiFetch\("/api/tasks/" \+ id \+ "/log"(?:, logReqOpts)?\)')
         self.assertNotIn("apiURL(", html)
         self.assertNotIn("new EventSource", html)
         self.assertIn("function apiHeaders(extra)", html)
@@ -922,7 +922,7 @@ process.stdout.write(ok?'OK':'FAIL '+JSON.stringify(requests));
         self.assertIn("t.parentTaskId || t.resumeOf", html)
         self.assertIn("function renderResumeConversation(id)", html)
         self.assertIn("function mergeLogRecords(L, records)", html)
-        self.assertIn("if (!L || L.fetched) return;", html)
+        self.assertIn("if (!L || (L.fetched && !force)) return Promise.resolve(L);", html)
         self.assertIn("renderResumeConversation(id);", html)
 
     def test_resume_claim_is_durable_across_scheduler_restart(self) -> None:
