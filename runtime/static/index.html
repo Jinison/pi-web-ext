@@ -16,12 +16,15 @@
     --on-accent: #fff; --on-err: #fff;
     --badge-q-bg: #2c3642; --badge-run-bg: #0b3d2b; --badge-done-bg: #123c56;
     --badge-abort-bg: #3d2f0b; --badge-fail-bg: #3d1212;
-    --radius: 6px; --radius-lg: 10px;
-    --shadow-overlay: 0 8px 24px rgba(0,0,0,.5);
-    /* 2026 密度/层级范式：卡片微内影 + 柔和投影，扁平不玻璃 */
-    --card-shadow: inset 0 1px 0 rgba(255,255,255,.02), 0 1px 3px rgba(0,0,0,.25);
-    --hover-lift: translateY(-1px);
+    --radius: 10px; --radius-lg: 16px; --radius-xl: 22px;
+    --shadow-overlay: 0 24px 60px rgba(0,0,0,.55);
+    --card-shadow: inset 0 1px 0 rgba(255,255,255,.035), 0 8px 28px rgba(0,0,0,.22);
+    --hover-lift: translateY(-2px);
     --skeleton: linear-gradient(90deg, var(--panel2) 25%, var(--panel3) 50%, var(--panel2) 75%);
+    --space-1: 6px; --space-2: 10px; --space-3: 14px; --space-4: 20px; --space-5: 28px;
+    --accent-soft: rgba(123,134,232,.14);
+    --accent-glow: 0 10px 30px rgba(123,134,232,.18);
+    --ring: 0 0 0 3px rgba(123,134,232,.18);
   }
   /* 亮色主题（data-theme 强制 或 系统偏好 + auto） */
   :root[data-theme="light"] {
@@ -35,9 +38,12 @@
     --policy-engineering: #1A56A8; --policy-pass: #0E6B45;
     --badge-q-bg: #E4E7EC; --badge-run-bg: #D8F3E8; --badge-done-bg: #DFE4FB;
     --badge-abort-bg: #FAEFD3; --badge-fail-bg: #FADCDA;
-    --shadow-overlay: 0 8px 24px rgba(30,35,50,.18);
-    --card-shadow: 0 1px 2px rgba(30,35,50,.06);
+    --shadow-overlay: 0 24px 60px rgba(30,35,50,.18);
+    --card-shadow: 0 8px 28px rgba(30,35,50,.08);
     --skeleton: linear-gradient(90deg, #EDEFF3 25%, #F4F5F7 50%, #EDEFF3 75%);
+    --accent-soft: rgba(79,90,196,.12);
+    --accent-glow: 0 10px 30px rgba(79,90,196,.15);
+    --ring: 0 0 0 3px rgba(79,90,196,.15);
   }
   :root[data-theme="light"] .task-head:hover { background: rgba(0,0,0,.04); }
   @media (prefers-color-scheme: light) {
@@ -72,7 +78,15 @@
   }
   .log ::selection { background: rgba(94,106,210,.45); }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: var(--bg); color: var(--txt); font: 13px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; letter-spacing: -0.1px; }
+  body {
+    background:
+      radial-gradient(1100px 520px at 8% -10%, rgba(123,134,232,.10), transparent 62%),
+      radial-gradient(900px 460px at 96% 0%, rgba(61,201,160,.07), transparent 58%),
+      var(--bg);
+    color: var(--txt);
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    letter-spacing: -0.08px;
+  }
   b, strong { color: var(--txt-strong); font-weight: 600; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .num { font-variant-numeric: tabular-nums; }
@@ -80,7 +94,12 @@
   .skeleton { background: var(--skeleton); background-size: 200% 100%; animation: skeleton-shimmer 1.4s ease infinite; border-radius: var(--radius); }
   @keyframes skeleton-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
   @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
-  header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+  header {
+    display: flex; align-items: center; gap: 16px; padding: 14px 24px;
+    background: color-mix(in srgb, var(--panel) 88%, transparent);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid var(--line-soft); position: sticky; top: 0; z-index: 5;
+  }
   header h1 { font-size: 15px; font-weight: 600; letter-spacing: 0.2px; color: var(--txt-strong); }
   header .sub { color: var(--dim); font-size: 12px; }
   .conn { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
@@ -93,7 +112,12 @@
   .nav-tabs { display: flex; align-items: center; gap: 4px; margin-left: 4px; }
   .view { display: none; }
   .view.on { display: block; height: 100%; overflow-y: auto; }
-  .view-card { background: var(--panel2); border: 1px solid var(--line); border-radius: var(--radius-lg); margin: 12px; padding: 18px 20px; box-shadow: var(--card-shadow); }
+  .view-card {
+    background: linear-gradient(180deg, color-mix(in srgb, var(--panel2) 92%, var(--accent) 8%), var(--panel2) 44%);
+    border: 1px solid var(--line-soft); border-radius: var(--radius-lg); margin: var(--space-3);
+    padding: 22px 24px; box-shadow: var(--card-shadow);
+  }
+  .view-card:hover { border-color: color-mix(in srgb, var(--line) 70%, var(--accent) 30%); }
   .metric-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 12px; }
   .metric-grid .metrics-note { grid-column: 1 / -1; color: var(--dim); font-size: 11px; padding: 2px 2px 0; }
   .metric-card { background: var(--panel2); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 12px 14px; min-width: 0; }
@@ -118,7 +142,7 @@
   }
   @media (max-width: 640px) { .kpi b { font-size: 17px; } .kpi-strip { gap: 6px; padding: 8px; } }
   label { display: block; font-size: 12px; color: var(--dim); margin: 14px 0 5px; }
-  input[type=text], textarea, select {
+  input[type=text], input[type=search], textarea, select {
     width: 100%; background: var(--panel2); border: 1px solid var(--line); color: var(--txt);
     border-radius: 6px; padding: 9px 12px; font: inherit; outline: none;
   }
@@ -129,14 +153,48 @@
   input:focus, textarea:focus, select:focus { border-color: var(--accent); }
   textarea { min-height: 90px; resize: vertical; }
   button {
-    background: var(--accent); color: var(--on-accent); border: 0; border-radius: 6px;
-    padding: 8px 14px; font: inherit; font-weight: 600; cursor: pointer;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 88%, white 12%), var(--accent));
+    color: var(--on-accent); border: 1px solid color-mix(in srgb, var(--accent) 70%, white 30%);
+    border-radius: 999px; padding: 9px 16px; font: inherit; font-weight: 650; cursor: pointer;
+    box-shadow: 0 6px 18px rgba(0,0,0,.14);
+    transition: transform .16s ease, box-shadow .16s ease, filter .16s ease;
   }
-  button:hover { filter: brightness(1.1); }
-  button.ghost { background: var(--panel2); color: var(--txt); border: 1px solid var(--line); }
+  button:hover { filter: brightness(1.08); transform: translateY(-1px); box-shadow: var(--accent-glow); }
+  button:active { transform: translateY(0); }
+  button.ghost { background: var(--panel2); color: var(--txt); border: 1px solid var(--line); box-shadow: none; }
+  button.ghost:hover { background: var(--wash-2); border-color: color-mix(in srgb, var(--line) 60%, var(--accent) 40%); }
   button.danger { background: var(--err); color: var(--on-err); }
   button:disabled { opacity: .4; cursor: not-allowed; }
-  .form-actions { margin-top: 12px; display: flex; gap: 8px; align-items: center; }
+  .section-kicker { display:block; color: var(--accent); font-size:10px; font-weight:750; letter-spacing:.16em; margin-bottom:5px; }
+  .overview-head, .sessions-head { display:flex; align-items:flex-end; justify-content:space-between; gap:16px; padding:20px 24px 4px; }
+  .overview-head h2, .sessions-head h2 { margin:0; font-size:22px; line-height:1.2; color:var(--txt-strong); letter-spacing:-.4px; }
+  .overview-head p, .sessions-head p { margin:5px 0 0; color:var(--dim); font-size:12px; }
+  .overview-time, .sessions-head-meta { color:var(--dim); font-size:11px; border:1px solid var(--line); border-radius:999px; padding:5px 10px; background:var(--panel2); }
+  @media (max-width:900px) { .overview-head, .sessions-head { padding:14px 12px 0; } .app-main .kpi-strip { padding-top:14px; } }
+  .form-grid { display: grid; grid-template-columns: minmax(0,1.08fr) minmax(0,.92fr); gap: 18px 24px; align-items: start; }
+  .view-card:has(#newTaskForm) { max-width: 1080px; margin-left: auto; margin-right: auto; }
+  .form-section { min-width: 0; padding: 18px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: color-mix(in srgb, var(--panel) 55%, transparent); }
+  .form-section--identity { grid-row: span 2; }
+  .form-section--runtime { grid-column: 2; }
+  .form-section--policy { grid-column: 2; }
+  .form-section--prompt { grid-column: 1 / -1; }
+  .form-section .form-divider:first-child { margin-top: 0; }
+  .form-section .form-section-head { margin-bottom: 12px; }
+  .form-section .form-section-head h2 { font-size: 20px; }
+  .form-grid label { margin-top: 10px; }
+  .form-grid > .form-section > label:first-of-type { margin-top: 0; }
+  @media (max-width: 1100px) {
+    .form-grid { grid-template-columns: 1fr; }
+    .form-section--identity, .form-section--runtime, .form-section--policy, .form-section--prompt { grid-column: 1; grid-row: auto; }
+  }
+  .form-section-head { margin: 0 0 20px; padding-bottom: 16px; border-bottom: 1px solid var(--line-soft); }
+  .form-section-kicker { display: inline-block; margin-bottom: 6px; color: var(--accent); font-size: 10px; font-weight: 750; letter-spacing: .16em; }
+  .form-section-head h2 { margin: 0; font-size: 22px; line-height: 1.25; color: var(--txt-strong); letter-spacing: -.4px; }
+  .form-section-head p { margin: 6px 0 0; color: var(--dim); font-size: 12px; }
+  .form-divider { display: flex; align-items: center; gap: 10px; margin: 22px 0 12px; color: var(--dim); font-size: 11px; font-weight: 650; letter-spacing: .05em; }
+  .form-divider::after { content: ""; height: 1px; flex: 1; background: linear-gradient(90deg, var(--line), transparent); }
+  .form-section-head + label { margin-top: 4px; }
+  .form-actions { margin-top: 18px; display: flex; gap: 10px; align-items: center; padding-top: 16px; border-top: 1px solid var(--line-soft); }
   .form-actions .hint { font-size: 11px; color: var(--dim); }
   .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
   .stat { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; text-align: center; }
@@ -156,13 +214,27 @@
   .chip.pin { border-color: var(--accent); color: var(--accent); }
   .chip.end { border-color: var(--line); }
   .task.archived { opacity: .82; }
-  .task-list { padding: 8px 12px; }
+  .task-list { padding: 8px 12px; }  .list-filters { display:flex; gap:8px; flex-wrap:wrap; padding:0 0 10px; }
+  .list-filters select { min-width:140px; max-width:220px; flex:1 1 160px; font-size:12px; padding:7px 10px; }
+  .task-group { margin: 10px 0 18px; border:1px solid var(--line-soft); border-radius:var(--radius); background:color-mix(in srgb,var(--panel) 40%, transparent); overflow:hidden; }
+  .task-group-head { width:100%; display:flex; align-items:center; gap:10px; padding:10px 12px; background:var(--wash-1); border:0; border-bottom:1px solid var(--line-soft); color:var(--txt); border-radius:0; box-shadow:none; cursor:pointer; text-align:left; }
+  .task-group-head:hover { background:var(--wash-2); transform:none; box-shadow:none; }
+  .group-chev { color:var(--accent); font-size:14px; width:12px; }
+  .group-name { font-weight:700; color:var(--txt-strong); }
+  .group-count { font-size:11px; color:var(--dim); background:var(--panel2); border:1px solid var(--line); border-radius:999px; padding:1px 7px; }
+  .group-path { font:11px/1.4 "SF Mono",Consolas,monospace; color:var(--dim); margin-left:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:52%; }
+  .task-group-body { padding:8px; }
+  .task-group.collapsed .task-group-body { display:none; }
+  .task-group .task { margin-bottom:6px; }
+
   .task {
-    background: var(--panel2); border: 1px solid var(--line); border-radius: 8px;
-    margin-bottom: 10px; overflow: hidden; box-shadow: var(--card-shadow);
-    transition: border-color .15s ease;
+    background: var(--panel2); border: 1px solid var(--line-soft); border-radius: var(--radius);
+    margin-bottom: 8px; overflow: hidden; box-shadow: none;
+    transition: border-color .16s ease, background .16s ease;
   }
-  .task:hover { border-color: var(--line-soft); }
+  .task-head { padding: 8px 12px; }
+  .task-body { padding: 8px 12px 12px; }
+  .task:hover { border-color: color-mix(in srgb, var(--line) 60%, var(--accent) 40%); box-shadow: var(--accent-glow); }
   .task-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; cursor: pointer; }
   .task-head:hover { background: var(--wash-1); }
   .task.expanded .task-head { background: var(--wash-2); }
@@ -205,6 +277,17 @@
   .reply-message.pending { color: var(--dim); font-style: italic; }
   .bridge-event.bad-outcome > summary { color: var(--err); font-weight: 600; }
   .detail-conversation { padding: 0 0 8px; }
+  .interaction-mode-tabs { display: flex; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .interaction-mode-tabs .tab { cursor: pointer; }
+  .interaction-mode-tabs .tab.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  .cli-console { margin: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
+  .cli-console-history { min-height: 120px; max-height: 360px; overflow-y: auto; padding: 10px 12px; font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+  .cli-console-line { margin: 0 0 6px; }
+  .cli-console-line.command { color: var(--accent); }
+  .cli-console-line.error { color: var(--err); }
+  .cli-console-controls { display: flex; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--line); }
+  .cli-console-controls input { flex: 1; min-width: 120px; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .cli-console-help { padding: 0 12px 10px; color: var(--dim); font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   /* ---- GenUI 动态界面 ---- */
   .task-context-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(220px,1fr)); gap: 10px 12px; margin: 10px 0 4px; }
   .task-context-field { display: flex; flex-direction: column; gap: 4px; }
@@ -376,13 +459,14 @@
   }
   @keyframes breathe { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
 
-  /* ⋯ 菜单（绝对定位 + JS；overflow 由 .task.menu-open 临时放行） */
+  /* ⋯ 菜单：打开时提升到 body 下，避免被会话分组的 overflow 裁切或产生悬空闪烁。 */
   .op-wrap { position: relative; flex: none; display: flex; align-items: center; gap: 4px; }
   .menu-btn { background: transparent; color: var(--dim); border: 0; padding: 2px 8px; font-size: 15px; line-height: 1; border-radius: 4px; cursor: pointer; }
   .menu-btn:hover { background: var(--panel3); color: var(--txt); }
-  .task.menu-open { overflow: visible; z-index: 12; }
+  /* 打开菜单时冻结卡片位置，避免悬停抬升与浮层重定位造成鼠标闪烁。 */
+  .task.menu-open { z-index: 12; transform: none; }
   .menu {
-    position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; display: none;
+    position: fixed; z-index: 1000; display: none;
     background: var(--panel3); border: 1px solid var(--line); border-radius: var(--radius);
     box-shadow: var(--shadow-overlay); min-width: 158px; padding: 4px;
   }
@@ -418,6 +502,12 @@
   .dot.st.done     { background: var(--ok); }
   .dot.st.aborted  { background: var(--warn); }
   .dot.st.failed   { background: var(--err); }
+  .chip.type-chip { color:var(--accent); border-color:color-mix(in srgb,var(--accent) 45%, var(--line)); background:var(--accent-soft); }
+  .chip.status-chip { color:var(--txt); border-color:var(--line); background:var(--panel3); }
+  .chip.status-chip.st.running, .chip.status-chip.st.starting { color:var(--ok); border-color:color-mix(in srgb,var(--ok) 55%, var(--line)); }
+  .chip.status-chip.st.done { color:var(--accent); border-color:color-mix(in srgb,var(--accent) 45%, var(--line)); }
+  .chip.status-chip.st.failed { color:var(--err); border-color:color-mix(in srgb,var(--err) 55%, var(--line)); }
+  .chip.status-chip.st.aborted { color:var(--warn); border-color:color-mix(in srgb,var(--warn) 55%, var(--line)); }
   .chip.cwd { max-width: 160px; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono, "SF Mono", Consolas, "Roboto Mono", monospace); }
   .mu-segs > i { flex: 1; background: var(--line); border-radius: 1px; min-width: 2px; }
   .mu-segs > i.on { background: var(--accent); }
@@ -652,6 +742,78 @@
     .search-wrap { max-width: none; }
     .menu { min-width: 140px; }
   }
+  /* Operations dashboard：统一密度、层级与交互反馈 */
+  :root {
+    --radius: 8px; --radius-lg: 12px;
+    --card-shadow: 0 1px 2px rgba(0,0,0,.12), 0 8px 24px rgba(0,0,0,.08);
+    --accent-soft: rgba(123,134,232,.14);
+  }
+  :root[data-theme="light"] { --accent-soft: rgba(79,90,196,.10); }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) { --accent-soft: rgba(79,90,196,.10); }
+  }
+  body { background: radial-gradient(ellipse at 50% -25%, var(--accent-soft), transparent 55%), var(--bg); }
+  header { background: color-mix(in srgb, var(--panel) 94%, transparent); backdrop-filter: blur(14px); border-bottom-color: var(--line); }
+  .wrap { background: transparent; }
+  .view-card, .metric-card, .kpi, .stat, .task { box-shadow: var(--card-shadow); }
+  .view-card { border-top-color: color-mix(in srgb, var(--accent) 30%, var(--line)); }
+  .metric-card, .kpi { transition: border-color .16s ease, transform .16s ease, box-shadow .16s ease; }
+  .metric-card:hover, .kpi:hover { border-color: color-mix(in srgb, var(--accent) 38%, var(--line)); transform: translateY(-1px); }
+  .task:hover { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+  button { transition: filter .15s ease, transform .15s ease, background-color .15s ease, border-color .15s ease; }
+  button:not(:disabled):active { transform: translateY(1px); }
+  button.ghost:hover, .tab:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+  .tab.on { background: var(--accent-soft); color: var(--accent); }
+  .tabs { border-radius: var(--radius); }
+  input[type=text], input[type=search], textarea, select { transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease; }
+  input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 3px var(--accent-soft); }
+  @media (max-width: 640px) {
+    header { gap: 9px; padding: 10px 12px; flex-wrap: wrap; }
+    header .sub { display: none; }
+    .nav-tabs { order: 3; width: 100%; margin: 0; }
+    .conn { font-size: 11px; }
+    section { padding: 12px; }
+    .task-head { padding: 10px; }
+    .task-meta { padding-inline: 10px; }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
+  }
+
+  /* ---- operator console shell ---- */
+  .app-layout { display: grid; grid-template-columns: 216px minmax(0,1fr); min-height: calc(100vh - 58px); }
+  .app-rail { position: sticky; top: 58px; height: calc(100vh - 58px); padding: 20px 14px 16px; background: color-mix(in srgb, var(--panel) 92%, var(--bg) 8%); border-right: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 22px; }
+  .rail-brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 4px; }
+  .rail-mark { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-weight: 800; box-shadow: var(--accent-glow); }
+  .rail-name { font-weight: 700; color: var(--txt-strong); letter-spacing: -.2px; }
+  .rail-group { display: grid; gap: 6px; }
+  .rail-label { padding: 0 8px; font-size: 10px; font-weight: 750; letter-spacing: .14em; color: var(--dim); }
+  .rail-item { width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--txt); font-weight: 600; cursor: pointer; text-align: left; box-shadow: none; }
+  .rail-item:hover { background: var(--wash-1); border-color: var(--line-soft); transform: none; box-shadow: none; }
+  .rail-item.active { color: var(--accent); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+  .rail-item.static { cursor: default; color: var(--dim); }
+  .rail-icon { width: 18px; text-align: center; font-size: 14px; opacity: .9; }
+  .rail-footer { margin-top: auto; padding: 12px 10px 2px; border-top: 1px solid var(--line-soft); display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 11px; }
+  .rail-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 4px rgba(61,201,160,.12); }
+  .app-main { min-width: 0; }
+  .app-main .view-card { margin: 20px 24px; }
+  .app-main .view.on { height: auto; min-height: calc(100vh - 58px); overflow: visible; }
+  .app-main .task-list { padding: 8px 24px 24px; }
+  .app-main .list-bar { margin: 0 24px; }
+  .app-main .kpi-strip { margin: 0; padding: 22px 24px; }
+  .app-main .metric-grid { padding: 0 24px 24px; }
+  @media (max-width: 900px) {
+    .app-layout { grid-template-columns: 1fr; }
+    .app-rail { position: static; height: auto; flex-direction: row; align-items: center; overflow-x: auto; padding: 10px 14px; gap: 12px; border-right: 0; border-bottom: 1px solid var(--line-soft); }
+    .rail-group { display: flex; gap: 6px; }
+    .rail-label, .rail-footer { display: none; }
+    .app-main .view-card, .app-main .task-list, .app-main .list-bar, .app-main .kpi-strip, .app-main .metric-grid { margin-left: 12px; margin-right: 12px; padding-left: 0; padding-right: 0; }
+    .app-main .view-card { padding: 18px; }
+    .app-main .task-list { padding: 8px 0 18px; }
+    .app-main .kpi-strip { padding: 14px 0; }
+    .app-main .metric-grid { padding: 0 0 18px; }
+  }
 </style>
 </head>
 <body>
@@ -659,15 +821,31 @@
   <h1>pi 调度台</h1>
   <span class="sub">pi-agent 多 agent 并行 · RPC 调度器</span>
   <nav class="nav-tabs" role="tablist" aria-label="视图切换">
-    <button type="button" class="tab" data-route="overview" role="tab" aria-selected="false">总览</button>
-    <button type="button" class="tab on" data-route="sessions" role="tab" aria-selected="true">会话库</button>
+    <button type="button" class="tab" data-route="overview" role="tab" aria-selected="false">概览</button>
+    <button type="button" class="tab on" data-route="sessions" role="tab" aria-selected="true">任务</button>
   </nav>
   <button id="themeBtn" class="ghost" type="button" title="切换主题：跟随系统 / 亮色 / 暗色" aria-label="切换主题">主题：跟随系统</button>
   <div class="conn"><span class="dot" id="connDot"></span><span id="connText">连接中…</span></div>
 </header>
 
-<div class="wrap">
-  <div class="view" id="viewOverview">
+<div class="app-layout">
+  <aside class="app-rail" aria-label="调度台导航">
+    <div class="rail-brand"><span class="rail-mark">π</span><span class="rail-name">pi console</span></div>
+    <div class="rail-group">
+      <div class="rail-label">WORKSPACE</div>
+      <button type="button" class="rail-item active" data-route="overview"><span class="rail-icon">◫</span><span>运行总览</span></button>
+      <button type="button" class="rail-item" data-route="sessions"><span class="rail-icon">≡</span><span>会话库</span></button>
+    </div>
+    <div class="rail-group">
+      <div class="rail-label">CONTROL</div>
+      <button type="button" class="rail-item" data-route="overview" title="查看 RPC 调度器运行状态"><span class="rail-icon">⌁</span><span>RPC 调度器</span></button>
+      <button type="button" class="rail-item" data-route="sessions" title="查看本地会话"><span class="rail-icon">◉</span><span>本地会话</span></button>
+    </div>
+    <div class="rail-footer"><span class="rail-dot"></span><span>local runtime</span></div>
+  </aside>
+  <main class="app-main">
+  <div class="view on" id="viewOverview">
+    <div class="overview-head"><div><span class="section-kicker">SYSTEM OVERVIEW</span><h2>运行总览</h2><p>当前调度器状态与本机资源视图</p></div><span class="overview-time" id="overviewTime">实时</span></div>
     <div class="kpi-strip">
       <div class="kpi run"><b id="stRunn">0</b><span>运行中</span></div>
       <div class="kpi queued"><b id="stQue">0</b><span>排队</span></div>
@@ -688,48 +866,67 @@
     </div>
   </div>
   <div class="view on" id="viewSessions">
+    <div class="sessions-head"><div><span class="section-kicker">TASK CONTROL</span><h2>任务工作台</h2><p>创建、观察并接管本地 Pi agent 会话</p></div><div class="sessions-head-meta">RPC · 本地调度</div></div>
     <div class="view-card">
       <form id="newTaskForm">
-        <label for="fName">任务名（可选）</label>
-        <input type="text" id="fName" placeholder="留空则取 prompt 前 24 字">
-        <label for="fTaskType">任务类型</label>
-        <select id="fTaskType" aria-describedby="taskTypeHelp">
-          <option value="code">编码实现 · 修改代码与验证</option>
-          <option value="review">代码审查 · 找问题与风险</option>
-          <option value="debug">调试排障 · 复现与修复</option>
-          <option value="research">研究分析 · 查证与归纳</option>
-          <option value="deploy">发布运维 · 检查、发布与回滚</option>
-        </select>
-        <div class="form-help" id="taskTypeHelp" aria-live="polite">选择任务类型后会显示该类任务要提供的重点信息。</div>
-        <div class="task-context-grid" id="taskContextFields"></div>
-        <label for="fCwd">工作目录</label>
-        <div class="cwd-row">
-          <input type="text" id="fCwd" placeholder="/path/to/repo" autocomplete="off" list="cwdList" spellcheck="false">
-          <button type="button" class="ghost" id="btnBrowseCwd" title="浏览选择文件夹（受浏览器支持时）">浏览…</button>
+        <div class="form-grid">
+          <div class="form-section form-section--identity">
+            <div class="form-section-head"><span class="form-section-kicker">NEW RUN</span><h2>创建调度任务</h2><p>定义目标、边界与执行模型；提交后由本地 RPC 调度器接管。</p></div>
+            <label for="fName">任务名（可选）</label>
+            <input type="text" id="fName" placeholder="留空则取 prompt 前 24 字">
+            <label for="fTaskType">任务类型</label>
+            <select id="fTaskType" aria-describedby="taskTypeHelp">
+              <option value="code">编码实现 · 修改代码与验证</option>
+              <option value="review">代码审查 · 找问题与风险</option>
+              <option value="debug">调试排障 · 复现与修复</option>
+              <option value="research">研究分析 · 查证与归纳</option>
+              <option value="deploy">发布运维 · 检查、发布与回滚</option>
+            </select>
+            <div class="form-help" id="taskTypeHelp" aria-live="polite">选择任务类型后会显示该类任务要提供的重点信息。</div>
+            <div class="task-context-grid" id="taskContextFields"></div>
+          </div>
+
+          <div class="form-section form-section--runtime">
+            <div class="form-divider"><span>执行上下文</span></div>
+            <label for="fCwd">工作目录</label>
+            <div class="cwd-row">
+              <input type="text" id="fCwd" placeholder="/path/to/repo" autocomplete="off" list="cwdList" spellcheck="false">
+              <button type="button" class="ghost" id="btnBrowseCwd" title="浏览选择文件夹（受浏览器支持时）">浏览…</button>
+            </div>
+            <div class="form-help">留空使用默认工作目录；可从下拉历史里选，或点「浏览…」选择文件夹。</div>
+            <datalist id="cwdList"></datalist>
+            <div class="form-divider"><span>执行模型</span></div>
+            <div class="model-preset-row">
+              <div><label for="fProvider">模型服务商</label><select id="fProvider"></select></div>
+              <div class="model-field"><label for="fModelSearch">模型</label><input type="search" id="fModelSearch" class="model-search" list="fModelList" placeholder="选择或搜索模型名称 / ID…" autocomplete="off" aria-label="搜索模型" aria-controls="fModelList"><select id="fModel" hidden aria-hidden="true" tabindex="-1"></select><datalist id="fModelList"></datalist></div>
+              <div><label for="fThinking">思考级别</label><select id="fThinking"></select></div>
+            </div>
+          </div>
+
+          <div class="form-section form-section--policy">
+            <div class="form-divider"><span>治理边界</span></div>
+            <label for="fWorkMode">工作模式</label>
+            <select id="fWorkMode" aria-describedby="policyHelp">
+              <option value="daily">日常轻量 · 直接处理</option>
+              <option value="engineering">工程严谨 · 权威事实源 / 并行取证 / 证据化结论</option>
+            </select>
+            <label for="fAuthorization">授权</label>
+            <select id="fAuthorization" aria-describedby="policyHelp">
+              <option value="read_only_audit">默认只读审计</option>
+              <option value="owner_approved_write">owner 已批准写入（需授权说明）</option>
+            </select>
+            <label for="fAuthorizationNote">授权说明（仅写授权时填写）</label>
+            <input type="text" id="fAuthorizationNote" aria-describedby="policyHelp" placeholder="例如：owner 已在 issue 中批准写入">
+            <div class="form-help" id="policyHelp" aria-live="polite">默认只读审计；提交、推送、外发与持久化变更需 owner 许可。</div>
+          </div>
+
+          <div class="form-section form-section--prompt">
+            <div class="form-divider"><span>任务内容</span></div>
+            <label for="fPrompt">任务内容</label>
+            <textarea id="fPrompt" placeholder="描述这个 agent 要完成什么…"></textarea>
+            <div class="form-actions"><button type="submit" id="btnSubmit">提交任务</button><span class="hint" id="submitHint"></span></div>
+          </div>
         </div>
-        <div class="form-help">留空使用默认工作目录；可从下拉历史里选，或点「浏览…」选择文件夹。</div>
-        <datalist id="cwdList"></datalist>
-        <label for="fWorkMode">工作模式</label>
-        <select id="fWorkMode" aria-describedby="policyHelp">
-          <option value="daily">日常轻量 · 直接处理</option>
-          <option value="engineering">工程严谨 · 权威事实源 / 并行取证 / 证据化结论</option>
-        </select>
-        <label for="fAuthorization">授权</label>
-        <select id="fAuthorization" aria-describedby="policyHelp">
-          <option value="read_only_audit">默认只读审计</option>
-          <option value="owner_approved_write">owner 已批准写入（需授权说明）</option>
-        </select>
-        <label for="fAuthorizationNote">授权说明（仅写授权时填写）</label>
-        <input type="text" id="fAuthorizationNote" aria-describedby="policyHelp" placeholder="例如：owner 已在 issue 中批准写入">
-        <div class="form-help" id="policyHelp" aria-live="polite">默认只读审计；提交、推送、外发与持久化变更需 owner 许可。</div>
-        <div class="model-preset-row">
-          <div><label for="fProvider">模型服务商</label><select id="fProvider"></select></div>
-          <div><label for="fModel">模型</label><select id="fModel"></select></div>
-          <div><label for="fThinking">思考级别</label><select id="fThinking"></select></div>
-        </div>
-        <label for="fPrompt">任务内容</label>
-        <textarea id="fPrompt" placeholder="描述这个 agent 要完成什么…"></textarea>
-        <div class="form-actions"><button type="submit" id="btnSubmit">提交任务</button><span class="hint" id="submitHint"></span></div>
       </form>
     </div>
     <div class="list-bar">
@@ -792,7 +989,7 @@ function cycleTheme() {
   try { localStorage.setItem(THEME_KEY, next); } catch (e) { /* 存储不可用时仅本次会话生效 */ }
 }
 /* ---------- 常量与状态 ---------- */
-var MAX_LOGLINES = 1200;          // 单任务日志 DOM 行数上限（虚拟化保留，防卡顿）
+var MAX_LOGLINES = 1200;          // 单任务日志 DOM 行数上限（仅展示窗口；服务端完整日志可回放）
 var AUTO_SCROLL = {};             // id -> false 表示用户上滚暂停跟随；缺省/true = 跟随底部
 var LOG_QUERY = {};               // id -> 日志搜索词（200ms 防抖后重渲高亮）
 var es = null;
@@ -809,6 +1006,9 @@ var collapsedT = {};      // id -> { spanId: 折叠 } trace 父子折叠状态
 var traceFit = {};        // id -> bool trace 时间窗是否 Fit 收窄
 var VIEW = "active";        // 会话视图：active | archived
 var QUERY = "";             // 列表搜索词
+var PROJECT_FILTER = "";    // 按项目目录分组筛选
+var TYPE_FILTER = "";       // 按任务类型筛选
+var STATUS_FILTER = "";     // 按状态筛选
 var CWD_KEY = "pi_web_recent_cwds";
 var renamingId = null;      // 正在行内改名的会话 id
 var openMenuId = null;      // 当前打开 ⋯ 菜单的会话 id
@@ -874,7 +1074,9 @@ function appendBridgeEvidence(parent, id) {
   var body = el("div", "bridge-evidence-body", "证据加载中…");
   box.appendChild(body);
   parent.appendChild(box);
-  loadBridgeEvidence(id, body);
+  // 已缓存时立即渲染；否则重渲染期间全局 in-flight 防抖会让新 body 永远停在“加载中”。
+  if (bridgeEvidence[id]) renderBridgeEvidence(id, body);
+  else loadBridgeEvidence(id, body);
 }
 function renderBridgeEvidence(id, body) {
   var data = bridgeEvidence[id];
@@ -945,7 +1147,20 @@ function renderBridgeEvidence(id, body) {
   // 后端 summary.outcome 是权威语义：无冲突且无未解决失败时才能显示功能通过。
   var functionalPass = !!summary.allMet && summary.outcome === "ok" &&
     conflicts.length === 0 && badOutcomes.length === 0;
-  var evidenceComplete = events.length > 0;
+  var transportFailures = events.filter(function (ev) {
+    if (!ev) return false;
+    var payload = ev.payload && typeof ev.payload === "object" ? ev.payload : {};
+    return ev.status === "persist_failed" || ev.status === "no_store" ||
+      ev.kind === "sse_overflow" || (ev.status === "ok" &&
+        (payload.status === "persist_failed" || payload.status === "no_store"));
+  });
+  var requiredKinds = ["entry_index_consistency", "fork_prefix_check", "constraint_survival",
+    "trigger_classified", "spawn_mapping"];
+  var kindSeen = {};
+  events.forEach(function (ev) { if (ev && requiredKinds.indexOf(ev.kind) >= 0) kindSeen[ev.kind] = true; });
+  var evidenceComplete = typeof summary.complete === "boolean"
+    ? summary.complete
+    : requiredKinds.every(function (k) { return !!kindSeen[k]; }) && transportFailures.length === 0;
   if (title) {
     var passed = Object.keys(checklist).filter(function (key) { return !!checklist[key]; }).length;
     var total = Object.keys(checklist).length;
@@ -965,6 +1180,27 @@ function renderBridgeEvidence(id, body) {
     table.appendChild(row);
   });
   body.appendChild(table);
+  // 把模块 B/C/D 的关键依据从原始事件中提炼出来，避免只显示不可读的 JSON 长串。
+  events.forEach(function (ev) {
+    var payload = ev && ev.payload && typeof ev.payload === "object" ? ev.payload : {};
+    if (ev.kind === "trigger_classified") {
+      var trigger = payload.triggerType || payload.trigger || "未分类";
+      var basis = payload.basis || payload.reason || payload.triggerBasis || "未提供";
+      body.appendChild(el("div", "bridge-meta", "触发依据：" + trigger + " · " + evidenceText(basis)));
+    } else if (ev.kind === "constraint_survival" && Array.isArray(payload.checks)) {
+      var checks = payload.checks.map(function (check) {
+        var state = check && check.status ? check.status : "unknown";
+        var label = state === "survived" ? "保留" : (state === "dropped" ? "丢失" : "检查失败");
+        return (check.constraint || "约束") + "：" + label;
+      });
+      body.appendChild(el("div", "bridge-meta", "约束存活：" + checks.join("；")));
+    } else if (ev.kind === "fork_prefix_check" &&
+        (ev.status === "blocked" || payload.status === "blocked" || payload.literalParentIdRequirement === "not_met")) {
+      body.appendChild(el("div", "bridge-meta", "分叉阻塞：" + (payload.reason || "不满足 active branch 前缀约束")));
+    } else if (ev.kind === "sse_overflow") {
+      body.appendChild(el("div", "bridge-meta", "实时证据队列溢出：请使用证据 API 补拉；本条证据已持久化。"));
+    }
+  });
   events.slice(-30).forEach(function (ev) {
     var label = ev.kind + " · " + (ev.status || "");
     var details = document.createElement("details");
@@ -979,21 +1215,38 @@ function renderBridgeEvidence(id, body) {
   }
 }
 function loadBridgeEvidence(id, body) {
-  if (bridgeEvidenceLoading[id]) return;
-  bridgeEvidenceLoading[id] = true;
+  if (bridgeEvidenceLoading[id]) {
+    bridgeEvidenceLoading[id].push(body);
+    return;
+  }
+  var pendingBodies = [body];
+  bridgeEvidenceLoading[id] = pendingBodies;
   apiFetch("/api/tasks/" + encodeURIComponent(id) + "/evidence?after=0").then(function (r) {
     if (!r.ok) throw new Error("evidence " + r.status);
     return r.json();
   }).then(function (r) {
     bridgeEvidence[id] = r.evidence || {};
-    renderBridgeEvidence(id, body);
+    pendingBodies.forEach(function (target) { if (target) renderBridgeEvidence(id, target); });
   }).catch(function () {
-    body.textContent = "证据暂不可用（可稍后刷新）";
+    bridgeEvidence[id] = null;
+    pendingBodies.forEach(function (target) {
+      if (!target) return;
+      var failedBox = target.parentElement;
+      var failedTitle = failedBox && failedBox.querySelector(":scope > summary");
+      if (failedTitle) failedTitle.textContent = "Pi Web Bridge 证据 · 采集失败（可重试）";
+      target.textContent = "证据暂不可用（可稍后刷新）";
+    });
   }).then(function () { delete bridgeEvidenceLoading[id]; });
 }
 function refreshBridgeEvidence(event) {
   var id = event && (event.taskId || event.task_id);
   if (!id) return;
+  var kind = event.kind || "";
+  if (event.status === "persist_failed" || event.status === "no_store") {
+    toast("关键证据写入失败，无法保证可补拉；请检查存储后重试", true);
+  } else if (kind === "sse_overflow") {
+    toast("实时证据队列溢出；该事件已持久化，请刷新证据面板补拉", true);
+  }
   document.querySelectorAll("[data-bridge-evidence]").forEach(function (box) {
     if (box.dataset.bridgeEvidence !== id) return;
     var body = box.querySelector(".bridge-evidence-body");
@@ -1069,10 +1322,17 @@ var fetch = function (path, options) {
   return nativeFetch(path, request);
 };
 function apiFetch(path, opts) {
-  if (!isSameOriginApi(path)) return nativeFetch(path, opts);
+  var requestPath = path;
   var o = Object.assign({}, opts || {});
+  if (o.query) {
+    var qs = Object.keys(o.query).filter(function (k) { return o.query[k] != null && o.query[k] !== 0 && o.query[k] !== ""; })
+      .map(function (k) { return encodeURIComponent(k) + "=" + encodeURIComponent(o.query[k]); }).join("&");
+    if (qs) requestPath += (requestPath.indexOf("?") >= 0 ? "&" : "?") + qs;
+    delete o.query;
+  }
+  if (!isSameOriginApi(requestPath)) return nativeFetch(requestPath, o);
   o.headers = apiHeaders(o.headers);
-  return nativeFetch(path, o);
+  return nativeFetch(requestPath, o);
 }
 
 /* ---------- SSE：Bearer fetch 流，避免把 token 放入 URL ---------- */
@@ -1224,11 +1484,85 @@ function forgetTask(id) {
 }
 
 /* ---------- 渲染：列表 ---------- */
+function projectKey(t) {
+  return (t && t.cwd) ? String(t.cwd) : "__unknown__";
+}
+function projectLabel(t) {
+  var cwd = projectKey(t);
+  if (cwd === "__unknown__") return "未指定目录";
+  var parts = cwd.split("/").filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : cwd;
+}
+function taskTypeLabel(v) {
+  return {code:"编码", review:"审查", debug:"调试", research:"研究", deploy:"发布"}[v] || v || "编码";
+}
+function statusLabel(v) {
+  return STATUS_LABEL[v] || v || "未知";
+}
+function buildFilterBar(list) {
+  var projects = {}, types = {}, statuses = {};
+  list.forEach(function (id) {
+    var t = tasks[id] || {};
+    projects[projectKey(t)] = projectLabel(t);
+    types[t.taskType || "code"] = taskTypeLabel(t.taskType || "code");
+    statuses[t.status || "unknown"] = statusLabel(t.status || "unknown");
+  });
+  function select(cls, value, placeholder, map) {
+    var s = el("select", cls);
+    var o0 = el("option", "", placeholder); o0.value = ""; s.appendChild(o0);
+    Object.keys(map).sort().forEach(function (key) {
+      var o = el("option", "", map[key]); o.value = key; s.appendChild(o);
+    });
+    s.value = value;
+    return s;
+  }
+  var bar = el("div", "list-filters");
+  var ps = select("filter-project", PROJECT_FILTER, "全部项目", projects);
+  var ts = select("filter-type", TYPE_FILTER, "全部类型", types);
+  var ss = select("filter-status", STATUS_FILTER, "全部状态", statuses);
+  ps.onchange = function () { PROJECT_FILTER = ps.value; renderList(); };
+  ts.onchange = function () { TYPE_FILTER = ts.value; renderList(); };
+  ss.onchange = function () { STATUS_FILTER = ss.value; renderList(); };
+  bar.appendChild(ps); bar.appendChild(ts); bar.appendChild(ss);
+  return bar;
+}
+function renderGroupedTasks(box, ids) {
+  var groups = {};
+  ids.forEach(function (id) {
+    var key = projectKey(tasks[id]);
+    (groups[key] || (groups[key] = [])).push(id);
+  });
+  var keys = Object.keys(groups).sort(function (a, b) {
+    if (a === "__unknown__") return 1;
+    if (b === "__unknown__") return -1;
+    return projectLabel(tasks[a]).localeCompare(projectLabel(tasks[b]), "zh");
+  });
+  var frag = document.createDocumentFragment();
+  keys.forEach(function (key) {
+    var groupIds = groups[key];
+    var section = el("section", "task-group");
+    var head = el("button", "task-group-head");
+    head.type = "button";
+    head.innerHTML = '<span class="group-chev">⌄</span><span class="group-name">' + htmlEsc(projectLabel(tasks[groupIds[0]])) +
+      '</span><span class="group-count">' + groupIds.length + '</span><span class="group-path">' + htmlEsc(key === "__unknown__" ? "" : key) + '</span>';
+    var body = el("div", "task-group-body");
+    groupIds.forEach(function (tid) { body.appendChild(taskCard(tid)); });
+    head.onclick = function () {
+      var collapsed = section.classList.toggle("collapsed");
+      head.querySelector(".group-chev").textContent = collapsed ? "›" : "⌄";
+    };
+    section.appendChild(head); section.appendChild(body); frag.appendChild(section);
+  });
+  box.innerHTML = ""; box.appendChild(frag);
+}
 function visibleIds() {
   var q = QUERY.toLowerCase();
   var ids = Object.keys(tasks).filter(function (id) {
     var t = tasks[id];
     if (VIEW === "archived" ? !t.archived : !!t.archived) return false;
+    if (PROJECT_FILTER && projectKey(t) !== PROJECT_FILTER) return false;
+    if (TYPE_FILTER && (t.taskType || "code") !== TYPE_FILTER) return false;
+    if (STATUS_FILTER && (t.status || "unknown") !== STATUS_FILTER) return false;
     if (!q) return true;
     return ((t.name || "") + " " + (t.prompt || "") + " " + (t.cwd || "") + " " + id).toLowerCase().indexOf(q) >= 0;
   });
@@ -1240,6 +1574,9 @@ function visibleIds() {
   return ids;
 }
 function renderList() {
+  // 实时 SSE 会频繁更新任务；若此时菜单展开，整列表重建会让菜单闪一下再消失。
+  // 先按任务 id 记录展开态，重绘完成后在同一任务的新卡片上恢复，视觉上保持连续。
+  var reopenId = openMenuId;
   closeMenu();
   var box = $("taskList");
   var ids = visibleIds();
@@ -1257,31 +1594,82 @@ function renderList() {
     }
     return;
   }
-  var frag = document.createDocumentFragment();
-  ids.forEach(function (id) { frag.appendChild(taskCard(id)); });
-  box.innerHTML = "";
-  box.appendChild(frag);
+  var allIds = Object.keys(tasks).filter(function (id) {
+    var t = tasks[id];
+    return VIEW === "archived" ? !!t.archived : !t.archived;
+  });
+  var filterBar = buildFilterBar(allIds);
+  renderGroupedTasks(box, ids);
+  box.insertBefore(filterBar, box.firstChild);
   renderPulseAll();        // 每次 renderList 后重绘所有可见卡脉冲
   bindPulseObserver();     // DOM 已重建：观察器整体重绑（历史卡懒加载）
   syncPulseTick();         // 运行中可见卡 → 起 1s 脉冲定时器；无 → 自停
+  if (reopenId && tasks[reopenId]) restoreMenuOpen(reopenId);
 }
 /* ---------- ⋯ 菜单（每卡片一个，主列表全局唯一展开） ---------- */
-function closeMenu() {
+function closeMenu(restoreFocus) {
   if (!openMenuId) { openMenuId = null; return; }
+  var closingId = openMenuId;
   openMenuId = null;
   var mb = document.querySelector(".menu-btn[aria-expanded='true']");
   if (mb) mb.setAttribute("aria-expanded", "false");
   var m = document.querySelector(".menu.open");
-  if (m) m.classList.remove("open");
+  if (m) {
+    m.classList.remove("open");
+    // 菜单从 body 浮层恢复到原操作栏，避免后续重绘时脱离卡片 DOM。
+    if (m._menuParent && m._menuParent.isConnected) {
+      if (m._menuNext && m._menuNext.parentNode === m._menuParent) m._menuParent.insertBefore(m, m._menuNext);
+      else m._menuParent.appendChild(m);
+    }
+    m._menuParent = null;
+    m._menuNext = null;
+    m.style.removeProperty("left");
+    m.style.removeProperty("top");
+    m.style.removeProperty("right");
+  }
   var c = document.querySelector(".task.menu-open");
   if (c) c.classList.remove("menu-open");
+  if (restoreFocus) {
+    // 仅列表重绘后的恢复路径使用：旧 DOM 已失效，不把焦点错误地还给被销毁的按钮。
+    requestAnimationFrame(function () {
+      var freshBtn = findMenuButton(closingId);
+      if (freshBtn) freshBtn.focus({ preventScroll: true });
+    });
+  }
+}
+// 同时兼容 CSS.escape 可用的现代浏览器与 JS 测试桩；任务 id 本身受严格格式约束。
+function findMenuButton(id) {
+  if (!id) return null;
+  var escaped = (typeof CSS !== "undefined" && CSS.escape) ? CSS.escape(id) : String(id).replace(/["\\]/g, "\\$&");
+  return document.querySelector('[data-menu-task="' + escaped + '"] .menu-btn');
+}
+function restoreMenuOpen(id) {
+  var mb = findMenuButton(id);
+  if (!mb) return false;
+  var card = mb.closest(".task");
+  var menu = card && card.querySelector('.op-wrap .menu[role="menu"]');
+  if (!card || !menu) return false;
+  openMenu(id, mb, menu, card);
+  return true;
 }
 function openMenu(id, mb, menu, card) {
-  closeMenu();
+  closeMenu(true);
   openMenuId = id;
   card.classList.add("menu-open");
+  // 菜单挂到 body，脱离 task-group/task 卡片的裁剪上下文。
+  menu._menuParent = menu.parentNode;
+  menu._menuNext = menu.nextSibling;
+  document.body.appendChild(menu);
   menu.classList.add("open");
   mb.setAttribute("aria-expanded", "true");
+  var r = mb.getBoundingClientRect();
+  var gap = 6;
+  var menuWidth = Math.max(menu.offsetWidth, 158);
+  var left = Math.min(Math.max(8, r.right - menuWidth), window.innerWidth - menuWidth - 8);
+  var top = r.bottom + gap;
+  if (top + menu.offsetHeight > window.innerHeight - 8) top = r.top - menu.offsetHeight - gap;
+  menu.style.left = left + "px";
+  menu.style.top = Math.max(8, top) + "px";
 }
 /* 中止按钮（卡头与详情共享）：运行中任务专用 */
 function buildAbortBtn(id, t) {
@@ -1426,6 +1814,7 @@ function taskCard(id) {
   var card = el("div", "task" + (expandedId === id ? " expanded" : "") + (t.archived ? " archived" : "") +
     " status-" + (t.status || "unknown"));
   card.dataset.id = id;
+  card.dataset.menuTask = id;
   // —— head：chevron + 状态点 + 名称 + chips + 耗时 + [中止] + ⋯ ——
   var head = el("div", "task-head");
   head.setAttribute("role", "button");
@@ -1439,6 +1828,12 @@ function taskCard(id) {
   dot.setAttribute("aria-hidden", "true");
   head.appendChild(dot);
   head.appendChild(el("span", "task-name", t.name || t.prompt || id));
+  var typeChip = el("span", "chip type-chip", taskTypeLabel(t.taskType || "code"));
+  typeChip.title = "任务类型";
+  head.appendChild(typeChip);
+  var statusChip = el("span", "chip status-chip st " + (t.status || "unknown"), statusLabel(t.status));
+  statusChip.title = "任务状态";
+  head.appendChild(statusChip);
   appendPolicyChips(head, t);
   if (t.pinned) {
     var pc = el("span", "chip pin", "置顶");
@@ -1647,6 +2042,7 @@ function toolName(text) {
   return m ? m[1] : "";
 }
 function logRecordKey(rec) {
+  if (rec && rec.seq != null) return "seq:" + String(rec.seq);
   if (rec && rec.id != null) return "id:" + String(rec.id);
   try { return "json:" + JSON.stringify(rec); } catch (e) { return "text:" + String(rec); }
 }
@@ -1729,12 +2125,16 @@ function appendResumeConversation(parent, id) {
   renderResumeConversation(id);
 }
 // 详情首次展开时补齐日志快照；实时 SSE 与快照走同一去重合并路径。
-function ensureHistoryLog(id) {
+function ensureHistoryLog(id, after, force) {
   var L = logs[id] || (logs[id] = { log: [], head: 0, keys: {} });
-  if (!L || L.fetched) return;
+  if (!L || (L.fetched && !force)) return Promise.resolve(L);
   L.fetched = true;
-  apiFetch("/api/tasks/" + id + "/log").then(function (r) { return r.json(); }).then(function (r) {
-    if (!r.ok) return;
+  var logAfter = after || 0;
+  // 精确基础调用保持兼容；after 游标作为可选参数附加，apiFetch 会折叠到 query string。
+  var logReqOpts = logAfter ? { query: { after: logAfter } } : undefined;
+  return apiFetch("/api/tasks/" + id + "/log", logReqOpts).then(function (r) { return r.json(); }).then(function (r) {
+    if (!r.ok) return L;
+    L.total = r.total || 0;
     mergeLogRecords(L, r.records || []);
     renderResumeConversation(id);
     renderReplyConversation(id);
@@ -1744,7 +2144,8 @@ function ensureHistoryLog(id) {
       if (lb) lb.innerHTML = "";
       renderExpandedLogNow(id);
     }
-  }).catch(function () { /* 读取失败：保持已有日志，不阻塞页面 */ });
+    return L;
+  }).catch(function () { return L; /* 读取失败：保持已有日志，不阻塞页面 */ });
 }
 
 var KIND_BADGE = { info: "info", warn: "warn", error: "error", phase: "phase", tool: "tool", tool_ok: "tool", text: "text", raw: "text", ui: "ui" };
@@ -1758,6 +2159,12 @@ function renderLogLine(rec, q) {
   line.appendChild(el("span", "lg-badge " + (KIND_BADGE[kind] || "text"), KIND_LABEL[kind] || "TXT"));
   var body = el("span", "lg-body");
   var text = rec.text == null ? "" : String(rec.text);
+  if (kind === "cli_command") {
+    // 日志行的正文区只显示 text；CLI 动作详情必须显式展开，否则 API 有内容而页面看不见。
+    var cmd = rec.command == null ? "" : String(rec.command);
+    text = "CLI " + String(rec.action || "unknown") + " " + String(rec.status || "") + " " + cmd;
+    if (rec.error) text += " · " + String(rec.error);
+  }
   if (kind === "phase") text = "── " + text;
   else if (kind === "warn") text = "⚠ " + text;
   else if (kind === "error") text = "✗ " + text;
@@ -1843,9 +2250,10 @@ function applyRoute() {
   views.forEach(function (id) { if ($(id)) $(id).classList.toggle("on", id === show); });
   // 顶部导航高亮：详情归属「会话库」情境
   var navFocus = r.name === "overview" ? "overview" : "sessions";
-  Array.prototype.forEach.call(document.querySelectorAll(".nav-tabs .tab"), function (b) {
+  Array.prototype.forEach.call(document.querySelectorAll("[data-route]"), function (b) {
     var active = b.getAttribute("data-route") === navFocus;
     b.classList.toggle("on", active);
+    if (b.classList.contains("rail-item")) b.classList.toggle("active", active);
     b.setAttribute("aria-selected", active ? "true" : "false");
   });
   if (r.name === "session") {
@@ -1853,7 +2261,8 @@ function applyRoute() {
     renderStats();
     return;
   }
-  // 离开详情：清详情态（expandedId 重新语义 = 当前详情会话 id）
+  // 离开详情：先保留 CLI 草稿/历史/滚动，再清详情态
+  captureActiveCliState();
   if (expandedId) {
     expandedId = null; expandedLogRendered = null;
     clearInterval(traceTick); traceTick = null;
@@ -1865,9 +2274,200 @@ function renderAll() { applyRoute(); }   // 按当前路由分发（隐藏面板
 
 /* ---------- 详情视图（#/session/<id>）：返回 + 头部 + 操作行 + 日志|时间线子标签 + 底部活动条 ---------- */
 var detailFetching = {};   // 缺失 id 的补拉防抖：同一 id 只发一次 /api/tasks
+var cliHistory = {};       // id -> [{kind:"command|result|error", text:"..."}]
+var cliDraft = {};         // id -> 尚未提交的命令
+var cliScroll = {};        // id -> CLI 历史滚动位置
+function captureCliState(id) {
+  var vd = $("viewDetail");
+  if (!vd) return;
+  var input = vd.querySelector('.cli-console input[name="cli_command"]');
+  var history = vd.querySelector(".cli-console-history");
+  if (input) cliDraft[id] = input.value;
+  if (history) cliScroll[id] = history.scrollTop;
+  saveCliState(id);
+}
+function captureActiveCliState() {
+  var current = parseRoute();
+  if (current.name === "session" && current.id) captureCliState(current.id);
+}
+function cliPersistKey(id) { return "pi-web-cli:" + id; }
+function saveCliState(id) {
+  try {
+    sessionStorage.setItem(cliPersistKey(id), JSON.stringify({
+      draft: cliDraft[id] || "", history: cliHistory[id] || [], scroll: cliScroll[id] || 0,
+    }));
+  } catch (e) { /* 会话存储不可用时保持内存态 */ }
+}
+function loadCliState(id) {
+  if (cliHistory[id] || cliDraft[id] || cliScroll[id] != null) return;
+  try {
+    var raw = sessionStorage.getItem(cliPersistKey(id));
+    if (!raw) return;
+    var saved = JSON.parse(raw);
+    if (saved && Array.isArray(saved.history)) cliHistory[id] = saved.history.slice(-100);
+    if (saved && typeof saved.draft === "string") cliDraft[id] = saved.draft;
+    if (saved && typeof saved.scroll === "number") cliScroll[id] = saved.scroll;
+  } catch (e) { /* 忽略损坏的会话存储 */ }
+}
+function cliPush(id, kind, text) {
+  var list = cliHistory[id] || (cliHistory[id] = []);
+  list.push({ kind: kind, text: String(text == null ? "" : text) });
+  if (list.length > 100) list.splice(0, list.length - 100);
+  saveCliState(id);
+}
+function cliHelpText(t) {
+  var live = t.status === "running" || t.status === "starting";
+  if (live) return "可用命令：/steer <消息> · /follow <消息>（或 /append）· /abort · /handoff [原因] · /help";
+  var terminal = t.status === "done" || t.status === "aborted" || t.status === "failed";
+  if (!terminal) return "当前任务状态不可执行命令；可使用 /help 查看说明。";
+  if ((t.status === "done" || t.status === "aborted") && t.sessionFile && t.sessionId) {
+    return "可用命令：/resume <消息> · /fork <entryId> [消息] · /help";
+  }
+  return "可用命令：/help · /resume <消息>（当前不可用：没有可恢复 session 或任务状态不支持续接）";
+}
+function cliResultText(r) {
+  if (!r) return "命令已提交";
+  if (r.action === "steer") return "转向消息已送达，待模型确认";
+  if (r.action === "follow" || r.action === "append" || r.action === "follow_up") return "后续消息已送达队列，待模型确认";
+  if (r.action === "abort") return "中止请求已送达，待会话收敛";
+  if (r.action === "resume") return r.childTaskId ? ("已创建续接任务 " + r.childTaskId) : "已创建续接任务";
+  if (r.action === "fork") return r.childTaskId ? ("已创建分叉任务 " + r.childTaskId) : "已创建分叉任务";
+  if (r.action === "handoff") return "人工 handoff 触发已记录，收尾时按 user_manual 分类";
+  return r.action ? ("已执行 " + r.action) : "命令已提交";
+}
+function buildInteractionModeTabs(id, t) {
+  var mode = t.interactionMode === "cli" ? "cli" : "chat";
+  var tabs = el("div", "interaction-mode-tabs");
+  tabs.setAttribute("role", "tablist");
+  function modeButton(value, label) {
+    var b = el("button", "tab" + (mode === value ? " on" : ""), label);
+    b.type = "button";
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", mode === value ? "true" : "false");
+    b.disabled = mode === value;
+    b.onclick = function () {
+      captureCliState(id);
+      b.disabled = true;
+      postJSON("/api/tasks/" + encodeURIComponent(id) + "/interaction-mode", { mode: value }, function (r) {
+        var current = parseRoute();
+        if (r.task && r.task.id === id) tasks[id] = r.task;
+        else if (tasks[id]) tasks[id].interactionMode = r.mode === "cli" ? "cli" : value;
+        if (current.name === "session" && current.id === id) renderDetail(id);
+        toast(value === "cli" ? "已切换到命令行" : "已切换到对话");
+      }, function (x) {
+        b.disabled = false;
+        toast("切换交互模式失败: " + (x && x.message ? x.message : x), true);
+      });
+    };
+    return b;
+  }
+  tabs.appendChild(modeButton("chat", "对话"));
+  tabs.appendChild(modeButton("cli", "命令行"));
+  return tabs;
+}
+function buildCliConsole(id, t) {
+  loadCliState(id);
+  var box = el("section", "cli-console");
+  var history = el("div", "cli-console-history");
+  history.setAttribute("aria-live", "polite");
+  var list = cliHistory[id] || [];
+  if (!list.length) history.appendChild(el("div", "cli-console-line", "Pi CLI 控制面已就绪。输入 /help 查看命令。"));
+  list.forEach(function (item) {
+    var prefix = item.kind === "command" ? "> " : (item.kind === "error" ? "! " : "← ");
+    history.appendChild(el("div", "cli-console-line " + item.kind, prefix + item.text));
+  });
+  box.appendChild(history);
+  var controls = el("div", "cli-console-controls");
+  var input = el("input");
+  input.type = "text";
+  input.name = "cli_command";
+  input.placeholder = "输入 /steer、/follow、/abort、/handoff、/resume、/fork <entryId> [消息] 或 /help…";
+  input.setAttribute("aria-label", "Pi CLI 命令");
+  input.value = cliDraft[id] || "";
+  var live = t.status === "running" || t.status === "starting";
+  var terminal = t.status === "done" || t.status === "aborted" || t.status === "failed";
+  input.disabled = !(live || terminal);
+  var submit = el("button", "ghost", "提交");
+  submit.type = "button";
+  submit.disabled = input.disabled || !input.value.trim();
+  input.addEventListener("input", function () {
+    cliDraft[id] = input.value;
+    saveCliState(id);
+    submit.disabled = input.disabled || !input.value.trim();
+  });
+  history.addEventListener("scroll", function () {
+    cliScroll[id] = history.scrollTop;
+    saveCliState(id);
+  });
+  function runCommand() {
+    var command = input.value.trim();
+    if (!command) return;
+    cliPush(id, "command", command);
+    if (command === "/help") {
+      submit.disabled = true;
+      postJSON("/api/tasks/" + encodeURIComponent(id) + "/cli-command", { command: command }, function (r) {
+        cliPush(id, "result", cliResultText(r));
+        cliDraft[id] = "";
+        // /help 也必须由后端写入 append-only task_log，随后按游标补拉到日志面板。
+        ensureHistoryLog(id, 0, true).then(function () { renderDetail(id); });
+      }, function (x) {
+        cliPush(id, "error", x && x.message ? x.message : x);
+        cliDraft[id] = command;
+        renderDetail(id);
+      });
+      return;
+    }
+    var currentTask = tasks[id] || t;
+    var canResume = (currentTask.status === "done" || currentTask.status === "aborted") && !!(currentTask.sessionFile && currentTask.sessionId);
+    if (command.indexOf("/resume") === 0 && !canResume) {
+      cliPush(id, "error", "当前任务没有可恢复的 session，或状态不支持 /resume");
+      cliDraft[id] = command;
+      renderDetail(id);
+      return;
+    }
+    submit.disabled = true;
+    postJSON("/api/tasks/" + encodeURIComponent(id) + "/cli-command", { command: command }, function (r) {
+      cliPush(id, "result", cliResultText(r));
+      cliDraft[id] = "";
+      if (r.task && r.task.id) upsertTask(r.task);
+      if ((r.action === "resume" || r.action === "fork") && r.childTaskId) {
+        toast("已创建续接任务");
+        location.hash = "#/session/" + encodeURIComponent(r.childTaskId);
+        renderDetail(r.childTaskId);
+        return;
+      }
+      // CLI 动作已经写入 append-only task_log；立即按游标补拉，避免页面日志等到刷新才出现。
+      ensureHistoryLog(id, 0, true).then(function () { renderDetail(id); });
+      var current = parseRoute();
+      if (current.name === "session" && current.id === id) renderDetail(id);
+    }, function (x) {
+      cliPush(id, "error", x && x.message ? x.message : x);
+      cliDraft[id] = command;
+      var current = parseRoute();
+      if (current.name === "session" && current.id === id) renderDetail(id);
+    });
+  }
+  submit.onclick = runCommand;
+  input.onkeydown = function (ev) {
+    if (ev.key === "Enter" && !ev.shiftKey && !submit.disabled) { ev.preventDefault(); runCommand(); }
+  };
+  controls.appendChild(input);
+  controls.appendChild(submit);
+  box.appendChild(controls);
+  box.appendChild(el("div", "cli-console-help", cliHelpText(t)));
+  setTimeout(function () {
+    var h = box.querySelector(".cli-console-history");
+    if (!h) return;
+    if (cliScroll[id] != null) h.scrollTop = cliScroll[id];
+    else h.scrollTop = h.scrollHeight;
+  }, 0);
+  return box;
+}
 function renderDetail(id) {
   var vd = $("viewDetail");
   if (!vd) return;
+  var currentRoute = parseRoute();
+  if (currentRoute.name === "session" && currentRoute.id === id && expandedId === id) captureCliState(id);
   var t = tasks[id];
   if (!t) {
     // 本地快照没有 → 补拉一次（深链/快照竞争兜底）；失败或仍无 → toast + 回列表
@@ -1957,8 +2557,12 @@ function renderDetail(id) {
   if (t.authorizationNote) vd.appendChild(el("div", "evidence-box", "授权说明：" + t.authorizationNote));
   if (t.evidence) vd.appendChild(el("div", "evidence-box", "证据：" + t.evidence));
   appendBridgeEvidence(vd, id);
-  // —— 操作行：插入（运行中）/追加（运行中）/基于此会话继续（历史终态） ——
-  vd.appendChild(buildFollowUpRow(id, t));
+  // —— 同一 task/session 的交互表面切换；只改变 UI，不创建新任务 ——
+  vd.appendChild(buildInteractionModeTabs(id, t));
+  var interactionMode = t.interactionMode === "cli" ? "cli" : "chat";
+  // —— 对话表面继续复用原插入/追加/续接操作行；CLI 表面改用命令控制台 ——
+  if (interactionMode === "chat") vd.appendChild(buildFollowUpRow(id, t));
+  else vd.appendChild(buildCliConsole(id, t));
   // —— 子标签：对话 | 日志 | 时间线（默认对话；三个逻辑互不从属：对话看结果，日志看过程，时间线看性能） ——
   var dlTabs = el("div", "dl-tabs");
   var currentTab = detailTab[id] || "conversation";
@@ -2132,13 +2736,28 @@ function fillSelect(select, items, value, labelFn) {
   if (value && Array.prototype.some.call(select.options, function (o) { return o.value === value; })) select.value = value;
 }
 function renderModelPresetForm() {
-  var providerSelect = $("fProvider"), modelSelect = $("fModel"), thinkingSelect = $("fThinking");
+  var providerSelect = $("fProvider"), modelSelect = $("fModel"), thinkingSelect = $("fThinking"), modelSearch = $("fModelSearch"), modelList = $("fModelList");
   if (!providerSelect || !modelSelect || !thinkingSelect) return;
   fillSelect(providerSelect, webPiModels.providers.map(function (p) { return {value:p.id,label:p.name}; }), webPiModels.defaultProvider);
-  function refreshModels() {
+  function refreshModels(preferred) {
     var provider = webPiModels.providers.find(function (p) { return p.id === providerSelect.value; });
-    fillSelect(modelSelect, (provider && provider.models || []).map(function (m) { return {value:m.id,label:m.name + " · " + m.id}; }),
-      providerSelect.value === webPiModels.defaultProvider ? webPiModels.defaultModel : "");
+    var all = (provider && provider.models || []).map(function (m) { return {value:m.id,label:m.name + " · " + m.id}; });
+    var wanted = preferred || (providerSelect.value === webPiModels.defaultProvider ? webPiModels.defaultModel : "") || modelSelect.value;
+    // 搜索框 + datalist 是可见交互；hidden select 仅作为提交值与兼容层。
+    fillSelect(modelSelect, all, wanted);
+    if (modelList) {
+      modelList.textContent = "";
+      all.forEach(function (m) {
+        var option = document.createElement("option");
+        option.value = m.label;
+        option.label = m.value;
+        modelList.appendChild(option);
+      });
+    }
+    if (modelSearch && document.activeElement !== modelSearch) {
+      var selected = all.find(function (m) { return m.value === modelSelect.value; });
+      modelSearch.value = selected ? selected.label : "";
+    }
     refreshThinking();
   }
   function refreshThinking() {
@@ -2146,8 +2765,28 @@ function renderModelPresetForm() {
     var model = provider && provider.models.find(function (m) { return m.id === modelSelect.value; });
     fillSelect(thinkingSelect, (model && model.thinkingLevels && model.thinkingLevels.length ? model.thinkingLevels : ["off"]), webPiModels.defaultThinking || "high");
   }
-  providerSelect.onchange = refreshModels;
+  providerSelect.onchange = function () { if (modelSearch) modelSearch.value = ""; refreshModels(); };
   modelSelect.onchange = refreshThinking;
+  if (modelSearch) modelSearch.oninput = function () {
+    var query = String(modelSearch.value || "").trim().toLowerCase();
+    if (!query) { refreshModels(); return; }
+    var options = Array.prototype.slice.call(modelSelect.options);
+    var exact = options.find(function (o) {
+      return o.value.toLowerCase() === query || o.textContent.toLowerCase() === query;
+    });
+    if (!exact) {
+      // 输入过程中只在唯一匹配时静默选中，避免部分输入误切换模型。
+      var matches = options.filter(function (o) {
+        return (o.value + " " + o.textContent).toLowerCase().indexOf(query) >= 0;
+      });
+      if (matches.length === 1) exact = matches[0];
+    }
+    if (exact && modelSelect.value !== exact.value) {
+      modelSelect.value = exact.value;
+      refreshThinking();
+      modelSearch.value = exact.textContent;
+    }
+  };
   refreshModels();
 }
 function buildTaskConsole(id, t) {
@@ -2165,6 +2804,12 @@ function buildTaskConsole(id, t) {
     fillSelect(pSel, models.map(function(p){return {value:p.id,label:p.name};}), t.piProvider || t.defaultPiProvider || webPiModels.defaultProvider);
     pWrap.appendChild(pSel); controls.appendChild(pWrap);
     var mWrap = el("div"); mWrap.appendChild(el("label", "", "模型"));
+    var mSearch = document.createElement("input");
+    mSearch.type = "search";
+    mSearch.className = "model-search detail-model-search";
+    mSearch.placeholder = "搜索当前服务商模型…";
+    if (mSearch.setAttribute) mSearch.setAttribute("aria-label", "搜索当前服务商模型");
+    mWrap.appendChild(mSearch);
     var mSel = document.createElement("select");
     var thWrap = el("div"); thWrap.appendChild(el("label", "", "思考级别"));
     var thSel = document.createElement("select");
@@ -2178,10 +2823,19 @@ function buildTaskConsole(id, t) {
     }
     function refreshSessionModels(preferredModel, preferredLevel) {
       var provider = models.find(function(p){return p.id===pSel.value;});
-      fillSelect(mSel,(provider&&provider.models||[]).map(function(m){return {value:m.id,label:m.name+" · "+m.id};}),preferredModel || "");
+      var all = (provider&&provider.models||[]).map(function(m){return {value:m.id,label:m.name+" · "+m.id};});
+      var query = String(mSearch.value || "").trim().toLowerCase();
+      var filtered = query ? all.filter(function(m){return (m.value+" "+m.label).toLowerCase().indexOf(query)>=0;}) : all;
+      var wanted = preferredModel || mSel.value;
+      if (wanted && !filtered.some(function(m){return m.value===wanted;})) {
+        var selected = all.find(function(m){return m.value===wanted;});
+        if (selected) filtered.unshift(selected);
+      }
+      fillSelect(mSel, filtered, wanted);
       refreshSessionThinking(preferredLevel);
     }
     pSel.onchange=function(){refreshSessionModels("", thSel.value);};
+    mSearch.oninput=function(){refreshSessionModels(mSel.value, thSel.value);};
     mSel.onchange=function(){refreshSessionThinking(thSel.value);};
     refreshSessionModels(t.piModel||t.defaultPiModel||"", t.piThinking||"high");
     function submitControl(action,payload,successText){
@@ -3325,7 +3979,7 @@ $("searchClear").addEventListener("click", function () {
 });
 
 /* ---------- 顶部导航：hash 路由 ---------- */
-Array.prototype.forEach.call(document.querySelectorAll(".nav-tabs .tab"), function (btn) {
+Array.prototype.forEach.call(document.querySelectorAll("[data-route]"), function (btn) {
   btn.addEventListener("click", function () {
     location.hash = "#/" + btn.getAttribute("data-route");
   });
@@ -3363,5 +4017,7 @@ window.addEventListener("scroll", function () {
 // —— 主题切换按钮 ——
 $("themeBtn").addEventListener("click", cycleTheme);
 </script>
+  </main>
+</div>
 </body>
 </html>

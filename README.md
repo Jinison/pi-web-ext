@@ -47,10 +47,34 @@ python3 runtime/scheduler.py \
 
 ### 导入 pi 历史会话
 
+调度台**不会自动接管**本机或远端机器上的全部 pi-agent 会话；需要先把原生会话 JSONL 只读导入调度器的 SQLite 状态库。导入脚本递归扫描 `~/.pi/agent/sessions/**/*.jsonl`，从会话头读取 `sessionId`、首条用户提示词、`cwd`、创建时间和行数，并把原文件复制到 `--scheduler-state/imported-sessions/`。原始 JSONL 不会被移动、修改或删除；重复导入按文件 SHA-256 和副本路径幂等跳过。
+
 ```bash
-python3 runtime/pi-session-import.py --scheduler-state ~/pi-web-state [--dry-run]
-# 重启调度器后，原生 pi 会话出现在页面，可搜索/归档/续接
+# 1. 先预览扫描结果，不写库
+python3 runtime/pi-session-import.py \
+  --scheduler-state ~/pi-web-state \
+  --pi-sessions ~/.pi/agent/sessions \
+  --dry-run
+
+# 2. 确认列表后正式导入
+python3 runtime/pi-session-import.py \
+  --scheduler-state ~/pi-web-state \
+  --pi-sessions ~/.pi/agent/sessions
+
+# 3. 重启调度器，使其从 state.db 载入导入记录
+python3 runtime/scheduler.py --mode local --pi ~/.local/pi/pi \
+  --workers 4 --port 8199 \
+  --state-dir ~/pi-web-state \
+  --workdir /path/to/your/workspace
 ```
+
+导入后的会话在页面上以 `historical=1`、`status=done`、`end_reason=imported` 出现，可按原始 `cwd`（项目目录）分组、搜索、筛选、归档和续接；续接使用 `state-dir` 内的合法副本，原始文件仍保持只读不动。其他机器的会话须先将其 `~/.pi/agent/sessions` 复制到本机目录，再用 `--pi-sessions` 指向该目录。
+
+边界：
+
+- 原始 `cwd` 若在当前机器上不存在，会话仍可管理和检索，但续接或重放可能因工作目录/会话链校验失败而拒绝；脚本不会伪造可续接状态。
+- 导入会话的展示与续接基于原生 JSONL；完整 Web Bridge `task_log` 只保证调度器运行期间产生的新动作，历史原生会话不会产生原本不存在的 Web 动作日志。
+- 脚本不读取或传输密钥，不访问外部服务；导入失败的单文件会单独报错，不阻断其余文件。
 
 ## 测试
 
