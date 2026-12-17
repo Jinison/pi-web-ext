@@ -142,7 +142,7 @@
   }
   @media (max-width: 640px) { .kpi b { font-size: 17px; } .kpi-strip { gap: 6px; padding: 8px; } }
   label { display: block; font-size: 12px; color: var(--dim); margin: 14px 0 5px; }
-  input[type=text], textarea, select {
+  input[type=text], input[type=search], textarea, select {
     width: 100%; background: var(--panel2); border: 1px solid var(--line); color: var(--txt);
     border-radius: 6px; padding: 9px 12px; font: inherit; outline: none;
   }
@@ -765,7 +765,7 @@
   button.ghost:hover, .tab:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
   .tab.on { background: var(--accent-soft); color: var(--accent); }
   .tabs { border-radius: var(--radius); }
-  input[type=text], textarea, select { transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease; }
+  input[type=text], input[type=search], textarea, select { transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease; }
   input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 3px var(--accent-soft); }
   @media (max-width: 640px) {
     header { gap: 9px; padding: 10px 12px; flex-wrap: wrap; }
@@ -898,7 +898,7 @@
             <div class="form-divider"><span>执行模型</span></div>
             <div class="model-preset-row">
               <div><label for="fProvider">模型服务商</label><select id="fProvider"></select></div>
-              <div class="model-field"><label for="fModelSearch">模型</label><input type="search" id="fModelSearch" class="model-search" placeholder="搜索模型名称或 ID…" autocomplete="off" aria-label="搜索模型"><select id="fModel"></select></div>
+              <div class="model-field"><label for="fModelSearch">模型</label><input type="search" id="fModelSearch" class="model-search" list="fModelList" placeholder="选择或搜索模型名称 / ID…" autocomplete="off" aria-label="搜索模型" aria-controls="fModelList"><select id="fModel" hidden aria-hidden="true" tabindex="-1"></select><datalist id="fModelList"></datalist></div>
               <div><label for="fThinking">思考级别</label><select id="fThinking"></select></div>
             </div>
           </div>
@@ -2736,23 +2736,29 @@ function fillSelect(select, items, value, labelFn) {
   if (value && Array.prototype.some.call(select.options, function (o) { return o.value === value; })) select.value = value;
 }
 function renderModelPresetForm() {
-  var providerSelect = $("fProvider"), modelSelect = $("fModel"), thinkingSelect = $("fThinking"), modelSearch = $("fModelSearch");
+  var providerSelect = $("fProvider"), modelSelect = $("fModel"), thinkingSelect = $("fThinking"), modelSearch = $("fModelSearch"), modelList = $("fModelList");
   if (!providerSelect || !modelSelect || !thinkingSelect) return;
   fillSelect(providerSelect, webPiModels.providers.map(function (p) { return {value:p.id,label:p.name}; }), webPiModels.defaultProvider);
   function refreshModels(preferred) {
     var provider = webPiModels.providers.find(function (p) { return p.id === providerSelect.value; });
     var all = (provider && provider.models || []).map(function (m) { return {value:m.id,label:m.name + " · " + m.id}; });
-    var query = modelSearch ? String(modelSearch.value || "").trim().toLowerCase() : "";
-    var filtered = query ? all.filter(function (m) { return (m.value + " " + m.label).toLowerCase().indexOf(query) >= 0; }) : all;
     var wanted = preferred || (providerSelect.value === webPiModels.defaultProvider ? webPiModels.defaultModel : "") || modelSelect.value;
-    // 过滤时保留当前选择，即使当前值暂时不匹配搜索条件，避免提交时静默换模型。
-    if (wanted && !filtered.some(function (m) { return m.value === wanted; })) {
-      var selected = all.find(function (m) { return m.value === wanted; });
-      if (selected) filtered.unshift(selected);
+    // 搜索框 + datalist 是可见交互；hidden select 仅作为提交值与兼容层。
+    fillSelect(modelSelect, all, wanted);
+    if (modelList) {
+      modelList.textContent = "";
+      all.forEach(function (m) {
+        var option = document.createElement("option");
+        option.value = m.label;
+        option.label = m.value;
+        modelList.appendChild(option);
+      });
     }
-    fillSelect(modelSelect, filtered, wanted);
+    if (modelSearch && document.activeElement !== modelSearch) {
+      var selected = all.find(function (m) { return m.value === modelSelect.value; });
+      modelSearch.value = selected ? selected.label : "";
+    }
     refreshThinking();
-    if (modelSearch) modelSearch.setAttribute("aria-controls", modelSelect.id);
   }
   function refreshThinking() {
     var provider = webPiModels.providers.find(function (p) { return p.id === providerSelect.value; });
@@ -2761,7 +2767,26 @@ function renderModelPresetForm() {
   }
   providerSelect.onchange = function () { if (modelSearch) modelSearch.value = ""; refreshModels(); };
   modelSelect.onchange = refreshThinking;
-  if (modelSearch) modelSearch.oninput = function () { refreshModels(modelSelect.value); };
+  if (modelSearch) modelSearch.oninput = function () {
+    var query = String(modelSearch.value || "").trim().toLowerCase();
+    if (!query) { refreshModels(); return; }
+    var options = Array.prototype.slice.call(modelSelect.options);
+    var exact = options.find(function (o) {
+      return o.value.toLowerCase() === query || o.textContent.toLowerCase() === query;
+    });
+    if (!exact) {
+      // 输入过程中只在唯一匹配时静默选中，避免部分输入误切换模型。
+      var matches = options.filter(function (o) {
+        return (o.value + " " + o.textContent).toLowerCase().indexOf(query) >= 0;
+      });
+      if (matches.length === 1) exact = matches[0];
+    }
+    if (exact && modelSelect.value !== exact.value) {
+      modelSelect.value = exact.value;
+      refreshThinking();
+      modelSearch.value = exact.textContent;
+    }
+  };
   refreshModels();
 }
 function buildTaskConsole(id, t) {
